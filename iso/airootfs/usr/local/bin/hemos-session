@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+# hemOS Wayland Desktop Session Launcher
+set -eu
+hemos init-session >/dev/null 2>&1 || true
+exec sway -c "${HOME}/.config/hemos/sway.conf"

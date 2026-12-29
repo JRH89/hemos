@@ -1,0 +1,19 @@
+# hemOS v0.2.0 — Minimal Zero-Bloat Package Set (no Electron, no GNOME/KDE bloat)
+base
+linux
+linux-firmware
+networkmanager
+pipewire
+pipewire-pulse
+wireplumber
+seatd
+sway
+foot
+bubblewrap
+ttf-jetbrains-mono
+mesa
+vulkan-intel
+vulkan-radeon
+git
+curl
+neovim

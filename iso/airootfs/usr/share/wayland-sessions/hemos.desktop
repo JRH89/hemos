@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=hemOS Desktop
+Comment=Sleek, chill, zero-bloat Wayland tiling desktop powered by Pure Blood
+Exec=/usr/local/bin/hemos-session
+Type=Application
+DesktopNames=sway;hemOS

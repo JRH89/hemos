@@ -54,7 +54,39 @@ cd hemos
 blood test && blood check && blood lint && blood build cli -o hemos
 ```
 
-## Quickstart
+## Linux + Pure-Blood Desktop OS (`v0.2.0`)
+
+`hemOS` runs **directly on top of the Linux kernel** so every real Linux app (Ghostty, Chromium, VS Code, Steam, Wi-Fi, GPU, PipeWire) works natively, while the entire desktop userland — status bar, app launcher, theme engine, session config, and capability sandbox — is **one coherent, zero-bloat Blood binary** (0 Electron, 0 bash script soup):
+
+```sh
+# 1. Check host readiness (sway, ghostty/foot, bwrap, /dev/kvm, mkarchiso)
+hemos doctor
+
+# 2. Generate zero-bloat ~/.config/hemos/{theme,sway.conf,foot.ini}
+hemos init-session
+
+# 3. Live Linux host status & native swaybar/i3bar JSON status stream
+hemos status
+hemos bar --once
+
+# 4. Scan & fuzzy-launch installed Linux .desktop apps
+hemos apps ghostty
+hemos launch ghostty
+
+# 5. Switch calm palettes atomically (obsidian | dusk | paper | nord | next)
+hemos theme dusk
+
+# 6. Run ANY real Linux binary inside a capability-scoped bubblewrap sandbox
+hemos run --cap fs.read:/home/docs --cap wayland --cap net -- chromium
+
+# 7. Start the sleek hemOS Wayland tiling session
+sway -c ~/.config/hemos/sway.conf
+
+# 8. Build a bootable minimal ArchISO live image (requires archiso)
+./iso/build-iso.sh
+```
+
+## Quickstart (Microkernel & Bare-Metal)
 
 ### 1. Interactive Kernel Shell
 

@@ -1,0 +1,318 @@
+namespace hemos_cli
+
+priv fn read_file_or_empty(path: str) -> str needs { std.sys.Fs } {
+    (try std.sys.Fs.read_text(path)).ok() ?? ""
+}
+
+priv fn config_dir() -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    std.path.join(home, ".config/hemos")
+}
+
+priv fn current_theme() -> hemos.DesktopTheme needs { std.sys.Env, std.sys.Fs } {
+    let raw = read_file_or_empty(std.path.join(config_dir(), "theme")).trim()
+    if raw.is_empty() { return .Obsidian }
+    (try hemos.parse_desktop_theme(raw)).ok() ?? .Obsidian
+}
+
+priv fn read_load1() -> str needs { std.sys.Fs } {
+    let raw = read_file_or_empty("/proc/loadavg").trim()
+    let toks = raw.split(" ")
+    if toks.len() > 0 && !toks[0].is_empty() { toks[0].clone() } else { "0.00" }
+}
+
+priv fn read_clock() -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("date")
+    cmd.args.push("+%H:%M")
+    let out: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    match out {
+        .Some(o) => {
+            let t = o.stdout.trim()
+            if t.is_empty() { "--:--" } else { t }
+        }
+        .None => "--:--"
+    }
+}
+
+priv fn bin_exists(name: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("which")
+    cmd.args.push(name.clone())
+    let res: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    res.is_some()
+}
+
+priv fn detect_terminal() -> str needs { std.sys.Process } {
+    if bin_exists("foot") { return "foot -c ~/.config/hemos/foot.ini" }
+    if bin_exists("ghostty") { return "ghostty" }
+    if bin_exists("alacritty") { return "alacritty" }
+    "foot"
+}
+
+priv fn read_live_metrics() -> hemos.HostMetrics needs { std.sys.Fs } {
+    let mem = read_file_or_empty("/proc/meminfo")
+    let up = read_file_or_empty("/proc/uptime")
+    let bat0 = read_file_or_empty("/sys/class/power_supply/BAT0/capacity")
+    let bat = if bat0.is_empty() { read_file_or_empty("/sys/class/power_supply/BAT1/capacity") } else { bat0 }
+    hemos.parse_host_metrics(mem, up, bat)
+}
+
+pub fn cmd_status(json_mode: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let m = read_live_metrics()
+    let load1 = read_load1()
+    let th = current_theme()
+    let th_name = hemos.desktop_theme_name(th)
+    let clock = read_clock()
+
+    if json_mode {
+        let bat_json = if m.has_battery { "${m.battery_pct}" } else { "null" }
+        write_stdout("{\"version\":\"${hemos.VERSION}\",\"theme\":\"$th_name\",\"mem_used_mb\":${m.mem_used_mb},\"mem_total_mb\":${m.mem_total_mb},\"mem_pct\":${m.mem_pct},\"load1\":\"$load1\",\"uptime_mins\":${m.uptime_mins},\"battery_pct\":$bat_json,\"clock\":\"$clock\"}\n")
+        return 0
+    }
+
+    let hrs = m.uptime_mins / 60
+    let mins = m.uptime_mins % 60
+    write_stdout("hemOS v${hemos.VERSION} — Linux Host Status\n")
+    write_stdout("  Theme:   $th_name (obsidian | dusk | paper | nord)\n")
+    write_stdout("  Memory:  ${m.mem_used_mb} / ${m.mem_total_mb} MiB (${m.mem_pct}%)\n")
+    write_stdout("  Load:    $load1\n")
+    write_stdout("  Uptime:  ${hrs}h ${mins}m\n")
+    if m.has_battery {
+        write_stdout("  Battery: ${m.battery_pct}%\n")
+    }
+    write_stdout("  Clock:   $clock\n")
+    0
+}
+
+pub fn cmd_bar(once: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    write_stdout("{\"version\":1}\n[\n")
+    let first = true
+    while true {
+        let m = read_live_metrics()
+        let load1 = read_load1()
+        let th = current_theme()
+        let clock = read_clock()
+        let blocks = hemos.format_swaybar_blocks(m, load1, th, clock)
+        if first {
+            write_stdout("$blocks\n")
+            first = false
+        } else {
+            write_stdout(",$blocks\n")
+        }
+        if once {
+            write_stdout("]\n")
+            return 0
+        }
+        let sl = std.sys.command("sleep")
+        sl.args.push("2")
+        let sl_res: Option<std.sys.Output> = try std.sys.Process.run(sl)
+        if sl_res.is_none() { return 0 }
+    }
+    0
+}
+
+priv fn scan_desktop_dir(dir: str, mut out: Vec<hemos.DesktopApp>) needs { std.sys.Fs } {
+    let entries = (try std.sys.Fs.list(dir)).ok() ?? []
+    for e in entries {
+        if !e.name.ends_with(".desktop") { continue }
+        let full = std.path.join(dir, e.name)
+        let txt = read_file_or_empty(full)
+        if hemos.parse_desktop_entry(txt) is .Some(app) {
+            out.push(app)
+        }
+    }
+}
+
+pub fn cmd_apps(query: str, do_launch: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let all: Vec<hemos.DesktopApp> = []
+    scan_desktop_dir("/usr/share/applications", mut all)
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.is_empty() {
+        scan_desktop_dir(std.path.join(home, ".local/share/applications"), mut all)
+    }
+
+    let best_idx: u64 = all.len()
+    let best_score: u64 = 0
+    let matched: Vec<str> = []
+    let i: u64 = 0
+    while i < all.len() {
+        let s1 = hemos.fuzzy_score(query, all[i].name)
+        let s2 = hemos.fuzzy_score(query, all[i].exec)
+        let sc = if s1 >= s2 { s1 } else { s2 }
+        if sc > 0 {
+            if sc > best_score {
+                best_score = sc
+                best_idx = i
+            }
+            matched.push("  ${all[i].name}  ->  ${all[i].exec}")
+        }
+        i += 1
+    }
+
+    if do_launch {
+        if best_idx >= all.len() {
+            std.sys.Stdio.eprintln("hemos launch: no app matched '$query'")
+            return 1
+        }
+        let target = all[best_idx].exec.clone()
+        write_stdout("launching '${all[best_idx].name}' ($target)...\n")
+        let sh = std.sys.command("sh")
+        sh.args.push("-c")
+        sh.args.push("$target >/dev/null 2>&1 &")
+        let sh_res: Option<std.sys.Output> = try std.sys.Process.run(sh)
+        if sh_res.is_none() {
+            std.sys.Stdio.eprintln("hemos launch: failed to spawn '$target'")
+            return 1
+        }
+        return 0
+    }
+
+    write_stdout("hemOS Apps (${matched.len()} matched / ${all.len()} installed):\n")
+    let shown: u64 = 0
+    for line in matched {
+        if shown >= 25 {
+            write_stdout("  ... (${matched.len() - 25} more — pass a query to filter)\n")
+            break
+        }
+        write_stdout("$line\n")
+        shown += 1
+    }
+    0
+}
+
+pub fn write_session_configs(th: hemos.DesktopTheme) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let dir = config_dir()
+    std.sys.Fs.make_dir_all(dir) catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to create '$dir'"); return 1 }
+    }
+    let name = hemos.desktop_theme_name(th)
+    let term = detect_terminal()
+    let sway_cfg = hemos.generate_sway_config(th, term)
+    let foot_cfg = hemos.generate_foot_config(th)
+
+    let p_theme = std.path.join(dir, "theme")
+    let p_sway = std.path.join(dir, "sway.conf")
+    let p_foot = std.path.join(dir, "foot.ini")
+    std.sys.write_text(p_theme, "$name\n") catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_theme'"); return 1 }
+    }
+    std.sys.write_text(p_sway, sway_cfg) catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_sway'"); return 1 }
+    }
+    std.sys.write_text(p_foot, foot_cfg) catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_foot'"); return 1 }
+    }
+
+    // Reload sway live if currently running under Sway
+    if std.sys.Env.var("SWAYSOCK").is_some() {
+        let rc = std.sys.command("swaymsg")
+        rc.args.push("reload")
+        let rc_res: Option<std.sys.Output> = try std.sys.Process.run(rc)
+        if rc_res.is_none() {
+            std.sys.Stdio.eprintln("hemos: note: swaymsg reload skipped")
+        }
+    }
+
+    write_stdout("✓ hemOS theme set to '$name'\n")
+    write_stdout("  sway config: $p_sway\n")
+    write_stdout("  foot config: $p_foot\n")
+    0
+}
+
+pub fn cmd_theme(arg: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if arg.is_empty() {
+        let cur = current_theme()
+        write_stdout("current theme: ${hemos.desktop_theme_name(cur)} (available: obsidian, dusk, paper, nord)\n")
+        return 0
+    }
+    let next_th = if arg == "next" {
+        hemos.next_desktop_theme(current_theme())
+    } else {
+        hemos.parse_desktop_theme(arg) catch {
+            hemos.KernelError { message, .. } => {
+                std.sys.Stdio.eprintln("hemos theme: $message")
+                return 2
+            }
+        }
+    }
+    write_session_configs(next_th)
+}
+
+pub fn cmd_run(args: [str]) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    let caps: Vec<str> = []
+    let dry_run = false
+    let target_cmd: Vec<str> = []
+    let in_cmd = false
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i]
+        if in_cmd {
+            target_cmd.push(a.clone())
+        } else if a == "--" {
+            in_cmd = true
+        } else if a == "--dry-run" {
+            dry_run = true
+        } else if a == "--cap" && i + 1 < args.len() {
+            i += 1
+            caps.push(args[i].clone())
+        } else {
+            in_cmd = true
+            target_cmd.push(a.clone())
+        }
+        i += 1
+    }
+    if target_cmd.is_empty() {
+        std.sys.Stdio.eprintln("usage: hemos run [--cap fs.read:/path] [--cap net] [--cap wayland] [--dry-run] -- <CMD> [ARGS...]")
+        return 2
+    }
+    let spec = hemos.parse_sandbox_caps(caps.view_of()) catch {
+        hemos.KernelError { message, .. } => {
+            std.sys.Stdio.eprintln("hemos run: $message")
+            return 2
+        }
+    }
+    let rt = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
+    let wl = std.sys.Env.var("WAYLAND_DISPLAY") ?? ""
+    let bwrap_args = hemos.build_bwrap_args(spec, rt, wl, target_cmd.view_of())
+    if dry_run {
+        write_stdout("bwrap ${std.text.join(bwrap_args, " ")}\n")
+        return 0
+    }
+    if !bin_exists("bwrap") {
+        std.sys.Stdio.eprintln("hemos run: bubblewrap (`bwrap`) not found — install `bubblewrap` or use `--dry-run`")
+        return 1
+    }
+    let proc = std.sys.command("bwrap")
+    for ba in bwrap_args {
+        proc.args.push(ba.clone())
+    }
+    let res = std.sys.Process.run(proc) catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos run: failed to execute bwrap"); return 1 }
+        std.sys.Nonzero { .. } => return 1
+    }
+    if !res.stdout.is_empty() { write_stdout(res.stdout) }
+    0
+}
+
+pub fn cmd_doctor() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    write_stdout("hemOS v${hemos.VERSION} — Linux Desktop Readiness Doctor\n\n")
+    let checks: Vec<str> = ["blood", "sway", "foot", "ghostty", "bwrap", "qemu-system-x86_64", "mkarchiso"]
+    for bin in checks {
+        if bin_exists(bin) {
+            write_stdout("  ✓ $bin: installed\n")
+        } else {
+            write_stdout("  - $bin: not installed (optional)\n")
+        }
+    }
+    if std.sys.Fs.exists("/dev/kvm") ?? false {
+        write_stdout("  ✓ /dev/kvm: hardware virtualization ready\n")
+    } else {
+        write_stdout("  - /dev/kvm: unavailable\n")
+    }
+    let cfg = std.path.join(config_dir(), "sway.conf")
+    if std.sys.Fs.exists(cfg) ?? false {
+        write_stdout("  ✓ session config: $cfg\n")
+    } else {
+        write_stdout("  - session config: run `hemos init-session` to generate ~/.config/hemos/\n")
+    }
+    0
+}

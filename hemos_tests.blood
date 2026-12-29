@@ -123,3 +123,42 @@ test "tiling desktop isolates app capabilities, computes master-stack layout, an
     let html = render_desktop_html(k, d)
     assert(html.contains("hemOS Desktop") && html.contains("data-theme=\"obsidian\""))
 }
+
+test "linux desktop OS generates sway/foot configs, parses .desktop apps, telemetry, and bwrap sandboxes" {
+    // 1. Unified sway + foot config generation
+    let sway = generate_sway_config(.Obsidian, "foot")
+    assert(sway.contains("status_command hemos bar") && sway.contains("#d9485f"))
+    let foot = generate_foot_config(.Dusk)
+    assert(foot.contains("background=0f0a0c"))
+    assert(next_desktop_theme(.Obsidian) == .Dusk && next_desktop_theme(.Nord) == .Obsidian)
+
+    // 2. .desktop entry parser & fuzzy matcher
+    let entry = "[Desktop Entry]\nType=Application\nName=Ghostty\nExec=ghostty %U\nComment=Fast terminal\n"
+    let parsed = parse_desktop_entry(entry)
+    assert(parsed.is_some())
+    if parsed is .Some(app) {
+        assert(app.name == "Ghostty" && app.exec == "ghostty")
+    }
+    assert(fuzzy_score("gho", "Ghostty") > fuzzy_score("gty", "Ghostty"))
+    assert(fuzzy_score("zzz", "Ghostty") == 0)
+
+    // 3. /proc/meminfo telemetry + swaybar JSON protocol
+    let mem = "MemTotal:       16384000 kB\nMemAvailable:    8192000 kB\n"
+    let m = parse_host_metrics(mem, "3660.50 100.0", "88\n")
+    assert(m.mem_total_mb == 16000 && m.mem_used_mb == 8000 && m.mem_pct == 50)
+    assert(m.uptime_mins == 61 && m.has_battery && m.battery_pct == 88)
+    let bar = format_swaybar_blocks(m, "0.42", .Obsidian, "14:05")
+    assert(bar.contains("hemOS") && bar.contains("BAT 88%") && bar.contains("14:05"))
+
+    // 4. Capability-scoped Linux bwrap sandbox builder
+    let caps: Vec<str> = ["fs.read:/home/docs", "net", "wayland"]
+    let spec = (try parse_sandbox_caps(caps.view_of())).ok()
+    assert(spec.is_some())
+    if spec is .Some(s) {
+        let cmd: Vec<str> = ["firefox"]
+        let bwrap = build_bwrap_args(s, "/run/user/1000", "wayland-0", cmd.view_of())
+        let joined = std.text.join(bwrap, " ")
+        assert(joined.contains("--unshare-all") && joined.contains("--share-net"))
+        assert(joined.contains("--ro-bind /home/docs /home/docs") && joined.contains("/run/user/1000/wayland-0"))
+    }
+}
