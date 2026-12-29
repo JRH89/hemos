@@ -3,8 +3,15 @@
 base
 linux
 linux-firmware
+pacman
+archlinux-keyring
+systemd-sysvcompat
 mkinitcpio-archiso
+mkinitcpio-nfs-utils
+nbd
+pv
 syslinux
+edk2-shell
 arch-install-scripts
 parted
 dosfstools
