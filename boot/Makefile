@@ -1,5 +1,5 @@
-CC      ?= clang
-LD      ?= ld.lld
+CC      := clang
+LD      := ld.lld
 CFLAGS  := --target=i386-none-elf -ffreestanding -fno-pic -fno-pie -nostdlib -O2 -Wall -Wextra -Werror
 LDFLAGS := -m elf_i386 -T linker.ld
 
