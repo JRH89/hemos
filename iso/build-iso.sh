@@ -25,15 +25,67 @@ if [ ! -x "$HEMOS_BIN" ]; then
   (cd "$ROOT_DIR" && blood build hemos_cli.main -o "$HEMOS_BIN")
 fi
 
-echo "[2/4] Staging complete ArchISO profile (seeded from releng UEFI + BIOS bootloaders)..."
+echo "[2/4] Staging complete ArchISO profile (UEFI systemd-boot + BIOS syslinux + live hemos user)..."
 rm -rf "$STAGE_DIR" "$WORK_DIR"
 cp -a "$RELENG" "$STAGE_DIR"
 
-# Overlay hemOS profiledef, package list, and airootfs files (keep releng's clean pacman.conf)
+# Overlay hemOS profiledef, package list, and keep releng's clean pacman.conf
 cp "$ISO_SRC/profiledef.sh" "$STAGE_DIR/profiledef.sh"
 cp "$ISO_SRC/packages.x86_64" "$STAGE_DIR/packages.x86_64"
 install -Dm644 "$STAGE_DIR/pacman.conf" "$STAGE_DIR/airootfs/etc/pacman.conf"
 
+# Brand UEFI systemd-boot menu & speed up boot timeout to 3s
+sed -i 's/^timeout .*/timeout 3/' "$STAGE_DIR/efiboot/loader/loader.conf"
+if [ -f "$STAGE_DIR/efiboot/loader/entries/01-archiso-linux.conf" ]; then
+  sed -i 's/^title .*/title   hemOS Live (x86_64, UEFI)/' "$STAGE_DIR/efiboot/loader/entries/01-archiso-linux.conf"
+fi
+
+# Fix root shell (/bin/bash instead of missing zsh!) and add live non-root `hemos` user for Wayland/Sway/Hyprland
+cat > "$STAGE_DIR/airootfs/etc/passwd" <<'EOF'
+root:x:0:0:root:/root:/usr/bin/bash
+hemos:x:1000:1000:hemOS Live:/home/hemos:/usr/bin/bash
+EOF
+
+cat > "$STAGE_DIR/airootfs/etc/shadow" <<'EOF'
+root::14871::::::
+hemos::14871::::::
+EOF
+
+cat > "$STAGE_DIR/airootfs/etc/group" <<'EOF'
+root:x:0:root
+wheel:x:998:hemos
+video:x:986:hemos
+audio:x:995:hemos
+input:x:994:hemos
+seat:x:970:hemos
+hemos:x:1000:
+EOF
+
+mkdir -p "$STAGE_DIR/airootfs/etc/sudoers.d"
+echo "%wheel ALL=(ALL:ALL) NOPASSWD: ALL" > "$STAGE_DIR/airootfs/etc/sudoers.d/10-hemos-live"
+
+# Autologin `hemos` on tty1 and auto-launch hemOS Wayland desktop session!
+mkdir -p "$STAGE_DIR/airootfs/etc/systemd/system/getty@tty1.service.d"
+cat > "$STAGE_DIR/airootfs/etc/systemd/system/getty@tty1.service.d/autologin.conf" <<'EOF'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty -o '-p -f -- \\u' --noclear --autologin hemos %I $TERM
+EOF
+
+# Enable NetworkManager + seatd on live ISO
+mkdir -p "$STAGE_DIR/airootfs/etc/systemd/system/multi-user.target.wants"
+ln -sf /usr/lib/systemd/system/NetworkManager.service "$STAGE_DIR/airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
+ln -sf /usr/lib/systemd/system/seatd.service "$STAGE_DIR/airootfs/etc/systemd/system/multi-user.target.wants/seatd.service"
+
+# Live user home + auto-start hemos-session on tty1
+mkdir -p "$STAGE_DIR/airootfs/home/hemos"
+cat > "$STAGE_DIR/airootfs/home/hemos/.bash_profile" <<'EOF'
+if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then
+  exec /usr/local/bin/hemos-session
+fi
+EOF
+
+# Install Pure-Blood hemos binary + session launcher + SSD installer
 mkdir -p "$STAGE_DIR/airootfs/usr/local/bin" "$STAGE_DIR/airootfs/usr/share/wayland-sessions"
 install -Dm755 "$HEMOS_BIN" "$STAGE_DIR/airootfs/usr/local/bin/hemos"
 install -Dm755 "$ISO_SRC/airootfs/usr/local/bin/hemos-session" "$STAGE_DIR/airootfs/usr/local/bin/hemos-session"
@@ -42,11 +94,11 @@ install -Dm644 "$ISO_SRC/airootfs/usr/share/wayland-sessions/hemos.desktop" "$ST
 
 cat > "$STAGE_DIR/airootfs/etc/motd" <<'EOF'
 
-  hemOS Live ISO — Zero-Bloat Arch + Hyprland/Sway + Pure Blood OS
-  ----------------------------------------------------------------
-  Start desktop session:  hemos-session
-  Install to SSD / VM:    hemos-install
-  Host status & AI hub:   hemos status  |  hemos hub  |  hemos doctor
+  hemOS Live — Zero-Bloat Arch + Hyprland/Sway + Pure Blood OS
+  ------------------------------------------------------------
+  Launch desktop:       hemos-session
+  Install to SSD / VM:  sudo hemos-install
+  Host status & AI:     hemos status  |  hemos hub  |  hemos doctor
 
 EOF
 
