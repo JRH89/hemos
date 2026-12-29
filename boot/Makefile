@@ -1,6 +1,6 @@
 CC      := clang
 LD      := ld.lld
-CFLAGS  := --target=i386-none-elf -ffreestanding -fno-pic -fno-pie -nostdlib -O2 -Wall -Wextra -Werror
+CFLAGS  := --target=i386-none-elf -ffreestanding -fno-pic -fno-pie -nostdlib -mno-mmx -mno-sse -mno-sse2 -mgeneral-regs-only -O2 -Wall -Wextra -Werror
 LDFLAGS := -m elf_i386 -T linker.ld
 
 .PHONY: all clean qemu
