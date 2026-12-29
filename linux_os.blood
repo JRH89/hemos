@@ -240,7 +240,7 @@ pub fn generate_foot_config(t: DesktopTheme) -> str {
     out.push_str("[main]\n")
     out.push_str("font=JetBrains Mono:size=10.5\n")
     out.push_str("pad=12x10\n\n")
-    out.push_str("[colors]\n")
+    out.push_str("[colors-dark]\n")
     out.push_str("background=${strip_hash(p.bg)}\n")
     out.push_str("foreground=${strip_hash(p.text)}\n")
     out.push_str("regular1=${strip_hash(p.accent)}\n")
