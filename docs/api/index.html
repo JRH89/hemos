@@ -1,0 +1,1153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>hemos API Docs — Serum</title>
+<style>
+:root{--bg:#08080c;--bg-panel:#0f1018;--bg-card:#141520;--bg-code:#0b0c12;--border:#232536;--border-hi:#3a1f28;--text:#ececf4;--muted:#9093ad;--crimson:#dc2626;--crimson-hi:#ef4444;--crimson-soft:rgba(220,38,38,0.14);--emerald:#10b981;--emerald-soft:rgba(16,185,129,0.14);--amber:#f59e0b;--amber-soft:rgba(245,158,11,0.14);--rose:#fb7185;--rose-soft:rgba(251,113,133,0.14);--cyan:#38bdf8;--cyan-soft:rgba(56,189,248,0.14);--violet:#a78bfa;--violet-soft:rgba(167,139,250,0.14);}
+*{box-sizing:border-box;margin:0;padding:0;}
+html{scroll-behavior:smooth;background:var(--bg);color:var(--text);font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif;}
+body{background:radial-gradient(circle at 12% 0%,rgba(220,38,38,0.09),transparent 36%),var(--bg);min-height:100vh;line-height:1.55;}
+code,pre,.mono{font-family:'JetBrains Mono','Fira Code',ui-monospace,SFMono-Regular,monospace;}
+.topbar{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:16px;padding:12px 24px;background:rgba(8,8,12,0.88);backdrop-filter:blur(12px);border-bottom:1px solid var(--border);}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:var(--text);font-weight:700;font-size:15px;white-space:nowrap;}
+.drop{width:24px;height:24px;border-radius:6px;background:linear-gradient(135deg,#ef4444,#991b1b);display:grid;place-items:center;font-size:13px;font-weight:800;color:#fff;box-shadow:0 0 18px rgba(220,38,38,0.45);}
+.search-wrap{position:relative;flex:1;max-width:560px;}
+.search-wrap input{width:100%;padding:9px 44px 9px 14px;border-radius:8px;border:1px solid var(--border);background:var(--bg-panel);color:var(--text);font-size:14px;outline:none;transition:border-color .15s,box-shadow .15s;}
+.search-wrap input:focus{border-color:var(--crimson-hi);box-shadow:0 0 0 3px rgba(220,38,38,0.18);}
+.kbd{position:absolute;right:10px;top:50%;transform:translateY(-50%);padding:2px 7px;border-radius:5px;border:1px solid var(--border);color:var(--muted);font-size:11px;background:var(--bg-code);pointer-events:none;}
+.top-actions{margin-left:auto;display:flex;align-items:center;gap:10px;}
+.btn-llms{padding:7px 12px;border-radius:7px;border:1px solid var(--border-hi);background:var(--crimson-soft);color:#fca5a5;text-decoration:none;font-size:12px;font-weight:600;white-space:nowrap;}
+.btn-llms:hover{background:rgba(220,38,38,0.25);color:#fff;}
+.layout{display:grid;grid-template-columns:280px minmax(0,1fr);max-width:1440px;margin:0 auto;}
+.sidebar{position:sticky;top:59px;height:calc(100vh - 59px);overflow-y:auto;padding:20px 16px 40px;border-right:1px solid var(--border);background:rgba(15,16,24,0.55);}
+.side-title{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:10px;}
+.ns-group{margin-bottom:16px;}
+.ns-link{display:flex;justify-content:space-between;align-items:center;padding:6px 8px;border-radius:6px;color:var(--text);text-decoration:none;font-size:13px;font-weight:600;}
+.ns-link:hover{background:rgba(255,255,255,0.05);}
+.ns-count{font-size:11px;color:var(--muted);background:var(--bg-code);padding:1px 6px;border-radius:999px;border:1px solid var(--border);}
+.side-items{list-style:none;margin-top:4px;padding-left:8px;border-left:1px solid var(--border);}
+.side-items a{display:flex;align-items:center;gap:6px;padding:3px 8px;border-radius:5px;color:var(--muted);text-decoration:none;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.side-items a:hover{color:var(--text);background:rgba(255,255,255,0.04);}
+.kind-dot{width:6px;height:6px;border-radius:50%;flex-shrink:0;}
+.dot-fn{background:var(--crimson-hi);}.dot-struct,.dot-enum,.dot-trait,.dot-type{background:var(--cyan);}.dot-service,.dot-layer,.dot-bundle{background:var(--violet);}.dot-const{background:var(--amber);}
+.main{padding:28px 36px 80px;min-width:0;}
+.hero{margin-bottom:24px;}
+.hero h1{font-size:30px;font-weight:800;letter-spacing:-0.02em;margin-bottom:6px;}
+.hero p{color:var(--muted);font-size:14px;}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:18px 0 22px;}
+.stat{background:var(--bg-panel);border:1px solid var(--border);border-radius:10px;padding:12px 14px;}
+.stat-val{font-size:22px;font-weight:800;color:var(--text);}
+.stat-val.pure{color:var(--emerald);}.stat-val.eff{color:var(--amber);}.stat-val.fail{color:var(--rose);}
+.stat-lbl{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-top:2px;}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:24px;align-items:center;}
+.pill{cursor:pointer;border:1px solid var(--border);background:var(--bg-panel);color:var(--muted);padding:7px 13px;border-radius:999px;font-size:12px;font-weight:600;transition:all .15s;}
+.pill:hover{border-color:var(--crimson);color:var(--text);}
+.pill.active{background:var(--crimson);border-color:var(--crimson-hi);color:#fff;box-shadow:0 0 14px rgba(220,38,38,0.35);}
+.result-meta{margin-left:auto;font-size:12px;color:var(--muted);}
+.ns-section{margin-bottom:36px;}
+.ns-heading{font-size:19px;font-weight:700;padding-bottom:10px;margin-bottom:16px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;}
+.ns-heading span{font-size:12px;font-weight:600;color:var(--crimson-hi);background:var(--crimson-soft);padding:2px 8px;border-radius:6px;border:1px solid var(--border-hi);}
+.card{background:var(--bg-card);border:1px solid var(--border);border-radius:12px;padding:18px 20px;margin-bottom:14px;transition:border-color .15s;}
+.card:hover{border-color:#363a52;}
+.card-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px;}
+.item-name{font-size:16px;font-weight:700;color:var(--text);text-decoration:none;}
+.item-name:hover{color:#fca5a5;}
+.badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:700;letter-spacing:.02em;}
+.b-kind{background:var(--cyan-soft);color:var(--cyan);}
+.b-kind-fn{background:var(--crimson-soft);color:#fca5a5;}
+.b-kind-svc{background:var(--violet-soft);color:var(--violet);}
+.b-pub{background:rgba(255,255,255,0.06);color:#d4d6e8;border:1px solid var(--border);}
+.b-pure{background:var(--emerald-soft);color:var(--emerald);border:1px solid rgba(16,185,129,0.28);}
+.b-needs{background:var(--amber-soft);color:var(--amber);border:1px solid rgba(245,158,11,0.28);}
+.b-fails{background:var(--rose-soft);color:var(--rose);border:1px solid rgba(251,113,133,0.28);}
+.src-loc{margin-left:auto;font-size:11px;color:var(--muted);}
+.sig{background:var(--bg-code);border:1px solid var(--border);border-radius:8px;padding:12px 14px;overflow-x:auto;font-size:13px;color:#e2e4f0;line-height:1.5;}
+.doc{margin-top:12px;color:#c7c9dc;font-size:14px;}
+.doc p{margin-bottom:8px;}.doc p:last-child{margin-bottom:0;}
+.doc code{background:var(--bg-code);border:1px solid var(--border);padding:1px 5px;border-radius:4px;font-size:12.5px;color:#fca5a5;}
+.empty{display:none;text-align:center;padding:48px 20px;color:var(--muted);border:1px dashed var(--border);border-radius:12px;}
+.footer{margin-top:48px;padding-top:20px;border-top:1px solid var(--border);font-size:12px;color:var(--muted);display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;}
+.footer a{color:#fca5a5;text-decoration:none;}
+@media(max-width:900px){.layout{grid-template-columns:1fr;}.sidebar{display:none;}.main{padding:20px 16px 60px;}}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#top"><span class="drop">S</span><span>hemos API Docs</span></a>
+  <div class="search-wrap"><input id="serum-search" type="search" placeholder="Search functions, structs, effects, docs..." autocomplete="off"><span class="kbd">/</span></div>
+  <div class="top-actions"><a class="btn-llms" href="llms.txt">llms.txt</a></div>
+</header>
+<div id="top" class="layout">
+<aside class="sidebar">
+  <div class="side-title">Namespaces</div>
+  <div class="ns-group">
+    <a class="ns-link" href="#ns-hemos"><span>hemos</span><span class="ns-count">67</span></a>
+    <ul class="side-items">
+      <li><a href="#item-hemos-DesktopTheme-5"><span class="kind-dot dot-enum"></span><span>DesktopTheme</span></a></li>
+      <li><a href="#item-hemos-Rect-14"><span class="kind-dot dot-struct"></span><span>Rect</span></a></li>
+      <li><a href="#item-hemos-Window-22"><span class="kind-dot dot-struct"></span><span>Window</span></a></li>
+      <li><a href="#item-hemos-Desktop-32"><span class="kind-dot dot-struct"></span><span>Desktop</span></a></li>
+      <li><a href="#item-hemos-desktop_theme_name-41"><span class="kind-dot dot-fn"></span><span>desktop_theme_name</span></a></li>
+      <li><a href="#item-hemos-parse_desktop_theme-50"><span class="kind-dot dot-fn"></span><span>parse_desktop_theme</span></a></li>
+      <li><a href="#item-hemos-init_desktop-66"><span class="kind-dot dot-fn"></span><span>init_desktop</span></a></li>
+      <li><a href="#item-hemos-open_app-84"><span class="kind-dot dot-fn"></span><span>open_app</span></a></li>
+      <li><a href="#item-hemos-close_window-128"><span class="kind-dot dot-fn"></span><span>close_window</span></a></li>
+      <li><a href="#item-hemos-tile_workspace-169"><span class="kind-dot dot-fn"></span><span>tile_workspace</span></a></li>
+      <li><a href="#item-hemos-render_desktop_html-204"><span class="kind-dot dot-fn"></span><span>render_desktop_html</span></a></li>
+      <li><a href="#item-hemos-MemStats-4"><span class="kind-dot dot-struct"></span><span>MemStats</span></a></li>
+      <li><a href="#item-hemos-log_kmsg-13"><span class="kind-dot dot-fn"></span><span>log_kmsg</span></a></li>
+      <li><a href="#item-hemos-boot_kernel-18"><span class="kind-dot dot-fn"></span><span>boot_kernel</span></a></li>
+      <li><a href="#item-hemos-scope_allows-115"><span class="kind-dot dot-fn"></span><span>scope_allows</span></a></li>
+      <li><a href="#item-hemos-has_cap-123"><span class="kind-dot dot-fn"></span><span>has_cap</span></a></li>
+      <li><a href="#item-hemos-require_cap-138"><span class="kind-dot dot-fn"></span><span>require_cap</span></a></li>
+      <li><a href="#item-hemos-alloc_page-148"><span class="kind-dot dot-fn"></span><span>alloc_page</span></a></li>
+      <li><a href="#item-hemos-free_page-171"><span class="kind-dot dot-fn"></span><span>free_page</span></a></li>
+      <li><a href="#item-hemos-mem_stats-196"><span class="kind-dot dot-fn"></span><span>mem_stats</span></a></li>
+      <li><a href="#item-hemos-spawn_task-213"><span class="kind-dot dot-fn"></span><span>spawn_task</span></a></li>
+      <li><a href="#item-hemos-grant_cap-227"><span class="kind-dot dot-fn"></span><span>grant_cap</span></a></li>
+      <li><a href="#item-hemos-revoke_cap-251"><span class="kind-dot dot-fn"></span><span>revoke_cap</span></a></li>
+      <li><a href="#item-hemos-kill_task-290"><span class="kind-dot dot-fn"></span><span>kill_task</span></a></li>
+      <li><a href="#item-hemos-scheduler_tick-328"><span class="kind-dot dot-fn"></span><span>scheduler_tick</span></a></li>
+      <li><a href="#item-hemos-ipc_send-353"><span class="kind-dot dot-fn"></span><span>ipc_send</span></a></li>
+      <li><a href="#item-hemos-ipc_recv-370"><span class="kind-dot dot-fn"></span><span>ipc_recv</span></a></li>
+      <li><a href="#item-hemos-ThemePalette-4"><span class="kind-dot dot-struct"></span><span>ThemePalette</span></a></li>
+      <li><a href="#item-hemos-DesktopApp-19"><span class="kind-dot dot-struct"></span><span>DesktopApp</span></a></li>
+      <li><a href="#item-hemos-HostMetrics-28"><span class="kind-dot dot-struct"></span><span>HostMetrics</span></a></li>
+      <li><a href="#item-hemos-SandboxSpec-38"><span class="kind-dot dot-struct"></span><span>SandboxSpec</span></a></li>
+      <li><a href="#item-hemos-theme_palette-47"><span class="kind-dot dot-fn"></span><span>theme_palette</span></a></li>
+      <li><a href="#item-hemos-next_desktop_theme-72"><span class="kind-dot dot-fn"></span><span>next_desktop_theme</span></a></li>
+      <li><a href="#item-hemos-generate_sway_config-89"><span class="kind-dot dot-fn"></span><span>generate_sway_config</span></a></li>
+      <li><a href="#item-hemos-generate_hyprland_config-167"><span class="kind-dot dot-fn"></span><span>generate_hyprland_config</span></a></li>
+      <li><a href="#item-hemos-generate_foot_config-236"><span class="kind-dot dot-fn"></span><span>generate_foot_config</span></a></li>
+      <li><a href="#item-hemos-generate_ghostty_config-254"><span class="kind-dot dot-fn"></span><span>generate_ghostty_config</span></a></li>
+      <li><a href="#item-hemos-generate_tmux_config-272"><span class="kind-dot dot-fn"></span><span>generate_tmux_config</span></a></li>
+      <li><a href="#item-hemos-generate_nvim_theme-290"><span class="kind-dot dot-fn"></span><span>generate_nvim_theme</span></a></li>
+      <li><a href="#item-hemos-generate_mcp_hub_json-309"><span class="kind-dot dot-fn"></span><span>generate_mcp_hub_json</span></a></li>
+      <li><a href="#item-hemos-parse_desktop_entry-337"><span class="kind-dot dot-fn"></span><span>parse_desktop_entry</span></a></li>
+      <li><a href="#item-hemos-fuzzy_score-378"><span class="kind-dot dot-fn"></span><span>fuzzy_score</span></a></li>
+      <li><a href="#item-hemos-parse_host_metrics-421"><span class="kind-dot dot-fn"></span><span>parse_host_metrics</span></a></li>
+      <li><a href="#item-hemos-format_swaybar_blocks-450"><span class="kind-dot dot-fn"></span><span>format_swaybar_blocks</span></a></li>
+      <li><a href="#item-hemos-parse_sandbox_caps-468"><span class="kind-dot dot-fn"></span><span>parse_sandbox_caps</span></a></li>
+      <li><a href="#item-hemos-build_bwrap_args-500"><span class="kind-dot dot-fn"></span><span>build_bwrap_args</span></a></li>
+      <li><a href="#item-hemos-run_kernel_selftest-52"><span class="kind-dot dot-fn"></span><span>run_kernel_selftest</span></a></li>
+      <li><a href="#item-hemos-exec_shell_line-109"><span class="kind-dot dot-fn"></span><span>exec_shell_line</span></a></li>
+      <li><a href="#item-hemos-VERSION-3"><span class="kind-dot dot-const"></span><span>VERSION</span></a></li>
+      <li><a href="#item-hemos-PAGE_SIZE-4"><span class="kind-dot dot-const"></span><span>PAGE_SIZE</span></a></li>
+      <li><a href="#item-hemos-TOTAL_PAGES-5"><span class="kind-dot dot-const"></span><span>TOTAL_PAGES</span></a></li>
+      <li><a href="#item-hemos-KernelError-7"><span class="kind-dot dot-struct"></span><span>KernelError</span></a></li>
+      <li><a href="#item-hemos-CapKind-13"><span class="kind-dot dot-enum"></span><span>CapKind</span></a></li>
+      <li><a href="#item-hemos-cap_name-25"><span class="kind-dot dot-fn"></span><span>cap_name</span></a></li>
+      <li><a href="#item-hemos-parse_cap-39"><span class="kind-dot dot-fn"></span><span>parse_cap</span></a></li>
+      <li><a href="#item-hemos-TaskState-54"><span class="kind-dot dot-enum"></span><span>TaskState</span></a></li>
+      <li><a href="#item-hemos-task_state_name-61"><span class="kind-dot dot-fn"></span><span>task_state_name</span></a></li>
+      <li><a href="#item-hemos-CapToken-71"><span class="kind-dot dot-struct"></span><span>CapToken</span></a></li>
+      <li><a href="#item-hemos-Task-81"><span class="kind-dot dot-struct"></span><span>Task</span></a></li>
+      <li><a href="#item-hemos-IpcMessage-92"><span class="kind-dot dot-struct"></span><span>IpcMessage</span></a></li>
+      <li><a href="#item-hemos-PageAllocator-102"><span class="kind-dot dot-struct"></span><span>PageAllocator</span></a></li>
+      <li><a href="#item-hemos-Kernel-108"><span class="kind-dot dot-struct"></span><span>Kernel</span></a></li>
+      <li><a href="#item-hemos-to_lower_ascii-123"><span class="kind-dot dot-fn"></span><span>to_lower_ascii</span></a></li>
+      <li><a href="#item-hemos-slice_str-133"><span class="kind-dot dot-fn"></span><span>slice_str</span></a></li>
+      <li><a href="#item-hemos-vfs_list-4"><span class="kind-dot dot-fn"></span><span>vfs_list</span></a></li>
+      <li><a href="#item-hemos-vfs_read-31"><span class="kind-dot dot-fn"></span><span>vfs_read</span></a></li>
+      <li><a href="#item-hemos-vfs_write-84"><span class="kind-dot dot-fn"></span><span>vfs_write</span></a></li>
+    </ul>
+  </div>
+  <div class="ns-group">
+    <a class="ns-link" href="#ns-hemos_cli"><span>hemos_cli</span><span class="ns-count">14</span></a>
+    <ul class="side-items">
+      <li><a href="#item-hemos_cli-cmd_status-59"><span class="kind-dot dot-fn"></span><span>cmd_status</span></a></li>
+      <li><a href="#item-hemos_cli-cmd_bar-86"><span class="kind-dot dot-fn"></span><span>cmd_bar</span></a></li>
+      <li><a href="#item-hemos_cli-cmd_apps-125"><span class="kind-dot dot-fn"></span><span>cmd_apps</span></a></li>
+      <li><a href="#item-hemos_cli-write_session_configs-182"><span class="kind-dot dot-fn"></span><span>write_session_configs</span></a></li>
+      <li><a href="#item-hemos_cli-cmd_ai-248"><span class="kind-dot dot-fn"></span><span>cmd_ai</span></a></li>
+      <li><a href="#item-hemos_cli-cmd_theme-276"><span class="kind-dot dot-fn"></span><span>cmd_theme</span></a></li>
+      <li><a href="#item-hemos_cli-cmd_run-295"><span class="kind-dot dot-fn"></span><span>cmd_run</span></a></li>
+      <li><a href="#item-hemos_cli-cmd_doctor-351"><span class="kind-dot dot-fn"></span><span>cmd_doctor</span></a></li>
+      <li><a href="#item-hemos_cli-main-204"><span class="kind-dot dot-fn"></span><span>main</span></a></li>
+      <li><a href="#item-hemos_cli-slice_str-3"><span class="kind-dot dot-fn"></span><span>slice_str</span></a></li>
+      <li><a href="#item-hemos_cli-handle_mcp_request-61"><span class="kind-dot dot-fn"></span><span>handle_mcp_request</span></a></li>
+      <li><a href="#item-hemos_cli-run_mcp_server-108"><span class="kind-dot dot-fn"></span><span>run_mcp_server</span></a></li>
+      <li><a href="#item-hemos_cli-cmd_launch_tui-94"><span class="kind-dot dot-fn"></span><span>cmd_launch_tui</span></a></li>
+      <li><a href="#item-hemos_cli-cmd_hub-167"><span class="kind-dot dot-fn"></span><span>cmd_hub</span></a></li>
+    </ul>
+  </div>
+</aside>
+<main class="main">
+  <section class="hero">
+    <h1>hemos API Docs</h1>
+    <p>Effect-aware Blood API documentation generated by <strong>Serum v1.0.0</strong>. Press <code class="mono">/</code> to search or filter by purity and capabilities.</p>
+  </section>
+  <section class="stats">
+    <div class="stat"><div class="stat-val">81</div><div class="stat-lbl">API Items</div></div>
+    <div class="stat"><div class="stat-val">10</div><div class="stat-lbl">Source Files</div></div>
+    <div class="stat"><div class="stat-val pure">50</div><div class="stat-lbl">Pure Fns</div></div>
+    <div class="stat"><div class="stat-val eff">11</div><div class="stat-lbl">Effectful Fns</div></div>
+    <div class="stat"><div class="stat-val fail">17</div><div class="stat-lbl">Fallible</div></div>
+    <div class="stat"><div class="stat-val">17</div><div class="stat-lbl">Types</div></div>
+  </section>
+  <div class="filters">
+    <button class="pill active" data-filter="all">All</button>
+    <button class="pill" data-filter="pure">Pure (needs {})</button>
+    <button class="pill" data-filter="effectful">Effectful</button>
+    <button class="pill" data-filter="fallible">Fallible</button>
+    <button class="pill" data-filter="services">Services &amp; Layers</button>
+    <button class="pill" data-filter="types">Types</button>
+    <span id="result-meta" class="result-meta"></span>
+  </div>
+  <div id="empty-state" class="empty">No API items match your current filter and search query.</div>
+  <section class="ns-section" id="ns-hemos">
+    <h2 class="ns-heading"><span>namespace</span> hemos</h2>
+    <article class="card" id="item-hemos-DesktopTheme-5" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="1" data-search="hemos.desktoptheme pub enum desktoptheme calm, zero-bloat color palettes for the hemos keyboard-first tiling desktop. desktop.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">enum</span>
+        <a class="item-name mono" href="#item-hemos-DesktopTheme-5">DesktopTheme</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">desktop.blood:5</span>
+      </div>
+      <pre class="sig mono">pub enum DesktopTheme</pre>
+      <div class="doc"><p>Calm, zero-bloat color palettes for the hemOS keyboard-first tiling desktop.</p></div>
+    </article>
+    <article class="card" id="item-hemos-Rect-14" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="1" data-search="hemos.rect pub struct rect screen-space rectangle computed by the master-stack tiling compositor. desktop.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">struct</span>
+        <a class="item-name mono" href="#item-hemos-Rect-14">Rect</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">desktop.blood:14</span>
+      </div>
+      <pre class="sig mono">pub struct Rect</pre>
+      <div class="doc"><p>Screen-space rectangle computed by the master-stack tiling compositor.</p></div>
+    </article>
+    <article class="card" id="item-hemos-Window-22" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="1" data-search="hemos.window pub struct window a capability-isolated window backed by a live hemos task pid (zero chrome, no close button). desktop.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">struct</span>
+        <a class="item-name mono" href="#item-hemos-Window-22">Window</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">desktop.blood:22</span>
+      </div>
+      <pre class="sig mono">pub struct Window</pre>
+      <div class="doc"><p>A capability-isolated window backed by a live hemOS task PID (zero chrome, no close button).</p></div>
+    </article>
+    <article class="card" id="item-hemos-Desktop-32" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="1" data-search="hemos.desktop pub struct desktop keyboard-first tiling compositor state (5 workspaces: code, ai, web, sys, zen). desktop.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">struct</span>
+        <a class="item-name mono" href="#item-hemos-Desktop-32">Desktop</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">desktop.blood:32</span>
+      </div>
+      <pre class="sig mono">pub struct Desktop</pre>
+      <div class="doc"><p>Keyboard-first tiling compositor state (5 workspaces: code, ai, web, sys, zen).</p></div>
+    </article>
+    <article class="card" id="item-hemos-desktop_theme_name-41" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.desktop_theme_name pub fn desktop_theme_name(t: desktoptheme) -&gt; str  desktop.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-desktop_theme_name-41">desktop_theme_name</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">desktop.blood:41</span>
+      </div>
+      <pre class="sig mono">pub fn desktop_theme_name(t: DesktopTheme) -&gt; str</pre>
+    </article>
+    <article class="card" id="item-hemos-parse_desktop_theme-50" data-pure="1" data-effectful="0" data-fallible="1" data-svc="0" data-type="0" data-search="hemos.parse_desktop_theme pub fn parse_desktop_theme(s: str) -&gt; desktoptheme fails { kernelerror }  desktop.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-parse_desktop_theme-50">parse_desktop_theme</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="badge b-fails mono">fails { KernelError }</span>
+        <span class="src-loc mono">desktop.blood:50</span>
+      </div>
+      <pre class="sig mono">pub fn parse_desktop_theme(s: str) -&gt; DesktopTheme fails { KernelError }</pre>
+    </article>
+    <article class="card" id="item-hemos-init_desktop-66" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.init_desktop pub fn init_desktop(mut k: kernel, theme: desktoptheme) -&gt; desktop initializes the keyboard-first, dev + ai-native hemos tiling desktop with strictly sandboxed apps. desktop.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-init_desktop-66">init_desktop</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">desktop.blood:66</span>
+      </div>
+      <pre class="sig mono">pub fn init_desktop(mut k: Kernel, theme: DesktopTheme) -&gt; Desktop</pre>
+      <div class="doc"><p>Initializes the keyboard-first, dev + AI-native hemOS tiling desktop with strictly sandboxed apps.</p></div>
+    </article>
+    <article class="card" id="item-hemos-open_app-84" data-pure="1" data-effectful="0" data-fallible="1" data-svc="0" data-type="0" data-search="hemos.open_app pub fn open_app(mut k: kernel, mut d: desktop, app: str, title: str) -&gt; u64 fails { kernelerror } spawns a new capability-isolated app task and tiles it onto the active workspace. desktop.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-open_app-84">open_app</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="badge b-fails mono">fails { KernelError }</span>
+        <span class="src-loc mono">desktop.blood:84</span>
+      </div>
+      <pre class="sig mono">pub fn open_app(mut k: Kernel, mut d: Desktop, app: str, title: str) -&gt; u64 fails { KernelError }</pre>
+      <div class="doc"><p>Spawns a new capability-isolated app task and tiles it onto the active workspace.</p></div>
+    </article>
+    <article class="card" id="item-hemos-close_window-128" data-pure="1" data-effectful="0" data-fallible="1" data-svc="0" data-type="0" data-search="hemos.close_window pub fn close_window(mut k: kernel, mut d: desktop, win_id: u64) -&gt; u64 fails { kernelerror } closes a window (keyboard-driven `alt+q` / `super+q`), kills its pid, reclaims pages, revokes caps. desktop.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-close_window-128">close_window</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="badge b-fails mono">fails { KernelError }</span>
+        <span class="src-loc mono">desktop.blood:128</span>
+      </div>
+      <pre class="sig mono">pub fn close_window(mut k: Kernel, mut d: Desktop, win_id: u64) -&gt; u64 fails { KernelError }</pre>
+      <div class="doc"><p>Closes a window (keyboard-driven <code>Alt+Q</code> / <code>Super+Q</code>), kills its PID, reclaims pages, revokes caps.</p></div>
+    </article>
+    <article class="card" id="item-hemos-tile_workspace-169" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.tile_workspace pub fn tile_workspace(d: desktop, screen_w: u64, screen_h: u64) -&gt; vec&lt;rect&gt; computes deterministic master-stack tiling geometry for all windows on the active workspace. desktop.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-tile_workspace-169">tile_workspace</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">desktop.blood:169</span>
+      </div>
+      <pre class="sig mono">pub fn tile_workspace(d: Desktop, screen_w: u64, screen_h: u64) -&gt; Vec&lt;Rect&gt;</pre>
+      <div class="doc"><p>Computes deterministic master-stack tiling geometry for all windows on the active workspace.</p></div>
+    </article>
+    <article class="card" id="item-hemos-render_desktop_html-204" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.render_desktop_html pub fn render_desktop_html(k: kernel, d: desktop) -&gt; str emits a true arch + hyprland dwindle zero-chrome hemos desktop (floating waybar islands, no titlebars, no x buttons). desktop.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-render_desktop_html-204">render_desktop_html</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">desktop.blood:204</span>
+      </div>
+      <pre class="sig mono">pub fn render_desktop_html(k: Kernel, d: Desktop) -&gt; str</pre>
+      <div class="doc"><p>Emits a true Arch + Hyprland dwindle zero-chrome hemOS Desktop (floating Waybar islands, no titlebars, no X buttons).</p></div>
+    </article>
+    <article class="card" id="item-hemos-MemStats-4" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="1" data-search="hemos.memstats pub struct memstats  kernel.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">struct</span>
+        <a class="item-name mono" href="#item-hemos-MemStats-4">MemStats</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">kernel.blood:4</span>
+      </div>
+      <pre class="sig mono">pub struct MemStats</pre>
+    </article>
+    <article class="card" id="item-hemos-log_kmsg-13" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.log_kmsg pub fn log_kmsg(mut k: kernel, msg: str)  kernel.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-log_kmsg-13">log_kmsg</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">kernel.blood:13</span>
+      </div>
+      <pre class="sig mono">pub fn log_kmsg(mut k: Kernel, msg: str)</pre>
+    </article>
+    <article class="card" id="item-hemos-boot_kernel-18" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.boot_kernel pub fn boot_kernel() -&gt; kernel boots a fresh hemos microkernel instance with pid 1 (`init`), system services, and structured `/etc` + `/home`. kernel.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-boot_kernel-18">boot_kernel</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">kernel.blood:18</span>
+      </div>
+      <pre class="sig mono">pub fn boot_kernel() -&gt; Kernel</pre>
+      <div class="doc"><p>Boots a fresh hemOS microkernel instance with PID 1 (<code>init</code>), system services, and structured <code>/etc</code> + <code>/home</code>.</p></div>
+    </article>
+    <article class="card" id="item-hemos-scope_allows-115" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.scope_allows pub fn scope_allows(cap_scope: str, target: str) -&gt; bool checks whether `scope` covers `target` (e.g. `&quot;*&quot;` or `&quot;/&quot;` or prefix `&quot;/tmp&quot;` covers `&quot;/tmp/a&quot;`). kernel.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-scope_allows-115">scope_allows</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">kernel.blood:115</span>
+      </div>
+      <pre class="sig mono">pub fn scope_allows(cap_scope: str, target: str) -&gt; bool</pre>
+      <div class="doc"><p>Checks whether <code>scope</code> covers <code>target</code> (e.g. <code>&quot;*&quot;</code> or <code>&quot;/&quot;</code> or prefix <code>&quot;/tmp&quot;</code> covers <code>&quot;/tmp/a&quot;</code>).</p></div>
+    </article>
+    <article class="card" id="item-hemos-has_cap-123" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.has_cap pub fn has_cap(k: kernel, pid: u64, kind: capkind, target: str) -&gt; bool verifies that `pid` holds an active (non-revoked) capability of `kind` covering `target`. kernel.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-has_cap-123">has_cap</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">kernel.blood:123</span>
+      </div>
+      <pre class="sig mono">pub fn has_cap(k: Kernel, pid: u64, kind: CapKind, target: str) -&gt; bool</pre>
+      <div class="doc"><p>Verifies that <code>pid</code> holds an active (non-revoked) capability of <code>kind</code> covering <code>target</code>.</p></div>
+    </article>
+    <article class="card" id="item-hemos-require_cap-138" data-pure="1" data-effectful="0" data-fallible="1" data-svc="0" data-type="0" data-search="hemos.require_cap pub fn require_cap(k: kernel, pid: u64, kind: capkind, target: str) fails { kernelerror } enforces capability check, failing with `eperm` if unauthorized. kernel.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-require_cap-138">require_cap</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="badge b-fails mono">fails { KernelError }</span>
+        <span class="src-loc mono">kernel.blood:138</span>
+      </div>
+      <pre class="sig mono">pub fn require_cap(k: Kernel, pid: u64, kind: CapKind, target: str) fails { KernelError }</pre>
+      <div class="doc"><p>Enforces capability check, failing with <code>EPERM</code> if unauthorized.</p></div>
+    </article>
+    <article class="card" id="item-hemos-alloc_page-148" data-pure="1" data-effectful="0" data-fallible="1" data-svc="0" data-type="0" data-search="hemos.alloc_page pub fn alloc_page(mut k: kernel, pid: u64) -&gt; u64 fails { kernelerror } allocates a single physical 4 kib page frame for `pid` (capability-checked). kernel.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-alloc_page-148">alloc_page</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="badge b-fails mono">fails { KernelError }</span>
+        <span class="src-loc mono">kernel.blood:148</span>
+      </div>
+      <pre class="sig mono">pub fn alloc_page(mut k: Kernel, pid: u64) -&gt; u64 fails { KernelError }</pre>
+      <div class="doc"><p>Allocates a single physical 4 KiB page frame for <code>pid</code> (capability-checked).</p></div>
+    </article>
+    <article class="card" id="item-hemos-free_page-171" data-pure="1" data-effectful="0" data-fallible="1" data-svc="0" data-type="0" data-search="hemos.free_page pub fn free_page(mut k: kernel, pid: u64, frame: u64) fails { kernelerror } frees a physical page frame owned by `pid`, rejecting double-free or cross-pid free! kernel.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-free_page-171">free_page</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="badge b-fails mono">fails { KernelError }</span>
+        <span class="src-loc mono">kernel.blood:171</span>
+      </div>
+      <pre class="sig mono">pub fn free_page(mut k: Kernel, pid: u64, frame: u64) fails { KernelError }</pre>
+      <div class="doc"><p>Frees a physical page frame owned by <code>pid</code>, rejecting double-free or cross-PID free!</p></div>
+    </article>
+    <article class="card" id="item-hemos-mem_stats-196" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.mem_stats pub fn mem_stats(k: kernel) -&gt; memstats computes physical memory usage statistics. kernel.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-mem_stats-196">mem_stats</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">kernel.blood:196</span>
+      </div>
+      <pre class="sig mono">pub fn mem_stats(k: Kernel) -&gt; MemStats</pre>
+      <div class="doc"><p>Computes physical memory usage statistics.</p></div>
+    </article>
+    <article class="card" id="item-hemos-spawn_task-213" data-pure="1" data-effectful="0" data-fallible="1" data-svc="0" data-type="0" data-search="hemos.spawn_task pub fn spawn_task(mut k: kernel, caller_pid: u64, name: str, priority: u64) -&gt; u64 fails { kernelerror } spawns a new isolated task with zero ambient capabilities (principle of least privilege!). kernel.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-spawn_task-213">spawn_task</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="badge b-fails mono">fails { KernelError }</span>
+        <span class="src-loc mono">kernel.blood:213</span>
+      </div>
+      <pre class="sig mono">pub fn spawn_task(mut k: Kernel, caller_pid: u64, name: str, priority: u64) -&gt; u64 fails { KernelError }</pre>
+      <div class="doc"><p>Spawns a new isolated task with zero ambient capabilities (principle of least privilege!).</p></div>
+    </article>
+    <article class="card" id="item-hemos-grant_cap-227" data-pure="1" data-effectful="0" data-fallible="1" data-svc="0" data-type="0" data-search="hemos.grant_cap pub fn grant_cap(mut k: kernel, caller_pid: u64, target_pid: u64, kind: capkind, scope: str) -&gt; u64 fails { kernelerror } grants (delegates) a capability from `caller_pid` to `target_pid` (attenuation enforced!). kernel.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-grant_cap-227">grant_cap</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="badge b-fails mono">fails { KernelError }</span>
+        <span class="src-loc mono">kernel.blood:227</span>
+      </div>
+      <pre class="sig mono">pub fn grant_cap(mut k: Kernel, caller_pid: u64, target_pid: u64, kind: CapKind, scope: str) -&gt; u64 fails { KernelError }</pre>
+      <div class="doc"><p>Grants (delegates) a capability from <code>caller_pid</code> to <code>target_pid</code> (attenuation enforced!).</p></div>
+    </article>
+    <article class="card" id="item-hemos-revoke_cap-251" data-pure="1" data-effectful="0" data-fallible="1" data-svc="0" data-type="0" data-search="hemos.revoke_cap pub fn revoke_cap(mut k: kernel, caller_pid: u64, cap_id: u64) -&gt; u64 fails { kernelerror } revokes capability `cap_id` and transitively cascades revocation to all delegated child capabilities! kernel.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-revoke_cap-251">revoke_cap</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="badge b-fails mono">fails { KernelError }</span>
+        <span class="src-loc mono">kernel.blood:251</span>
+      </div>
+      <pre class="sig mono">pub fn revoke_cap(mut k: Kernel, caller_pid: u64, cap_id: u64) -&gt; u64 fails { KernelError }</pre>
+      <div class="doc"><p>Revokes capability <code>cap_id</code> AND transitively cascades revocation to all delegated child capabilities!</p></div>
+    </article>
+    <article class="card" id="item-hemos-kill_task-290" data-pure="1" data-effectful="0" data-fallible="1" data-svc="0" data-type="0" data-search="hemos.kill_task pub fn kill_task(mut k: kernel, caller_pid: u64, target_pid: u64) -&gt; u64 fails { kernelerror } terminates `target_pid`, automatically reclaiming all owned physical pages and revoking all its capabilities! kernel.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-kill_task-290">kill_task</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="badge b-fails mono">fails { KernelError }</span>
+        <span class="src-loc mono">kernel.blood:290</span>
+      </div>
+      <pre class="sig mono">pub fn kill_task(mut k: Kernel, caller_pid: u64, target_pid: u64) -&gt; u64 fails { KernelError }</pre>
+      <div class="doc"><p>Terminates <code>target_pid</code>, automatically reclaiming all owned physical pages and revoking all its capabilities!</p></div>
+    </article>
+    <article class="card" id="item-hemos-scheduler_tick-328" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.scheduler_tick pub fn scheduler_tick(mut k: kernel, steps: u64) -&gt; u64 advances the kernel scheduler by `steps` ticks (round-robin across ready/running tasks). kernel.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-scheduler_tick-328">scheduler_tick</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">kernel.blood:328</span>
+      </div>
+      <pre class="sig mono">pub fn scheduler_tick(mut k: Kernel, steps: u64) -&gt; u64</pre>
+      <div class="doc"><p>Advances the kernel scheduler by <code>steps</code> ticks (round-robin across Ready/Running tasks).</p></div>
+    </article>
+    <article class="card" id="item-hemos-ipc_send-353" data-pure="1" data-effectful="0" data-fallible="1" data-svc="0" data-type="0" data-search="hemos.ipc_send pub fn ipc_send(mut k: kernel, from_pid: u64, to_pid: u64, topic: str, payload_json: str) -&gt; u64 fails { kernelerror } sends a typed ipc message from `from_pid` to `to_pid` (capability-gated). kernel.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-ipc_send-353">ipc_send</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="badge b-fails mono">fails { KernelError }</span>
+        <span class="src-loc mono">kernel.blood:353</span>
+      </div>
+      <pre class="sig mono">pub fn ipc_send(mut k: Kernel, from_pid: u64, to_pid: u64, topic: str, payload_json: str) -&gt; u64 fails { KernelError }</pre>
+      <div class="doc"><p>Sends a typed IPC message from <code>from_pid</code> to <code>to_pid</code> (capability-gated).</p></div>
+    </article>
+    <article class="card" id="item-hemos-ipc_recv-370" data-pure="1" data-effectful="0" data-fallible="1" data-svc="0" data-type="0" data-search="hemos.ipc_recv pub fn ipc_recv(mut k: kernel, pid: u64) -&gt; option&lt;ipcmessage&gt; fails { kernelerror } receives the next queued ipc message addressed to `pid` (fifo, capability-gated). kernel.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-ipc_recv-370">ipc_recv</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="badge b-fails mono">fails { KernelError }</span>
+        <span class="src-loc mono">kernel.blood:370</span>
+      </div>
+      <pre class="sig mono">pub fn ipc_recv(mut k: Kernel, pid: u64) -&gt; Option&lt;IpcMessage&gt; fails { KernelError }</pre>
+      <div class="doc"><p>Receives the next queued IPC message addressed to <code>pid</code> (FIFO, capability-gated).</p></div>
+    </article>
+    <article class="card" id="item-hemos-ThemePalette-4" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="1" data-search="hemos.themepalette pub struct themepalette complete color &amp; spacing palette for a calm, zero-bloat hemos linux desktop theme. linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">struct</span>
+        <a class="item-name mono" href="#item-hemos-ThemePalette-4">ThemePalette</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">linux_os.blood:4</span>
+      </div>
+      <pre class="sig mono">pub struct ThemePalette</pre>
+      <div class="doc"><p>Complete color &amp; spacing palette for a calm, zero-bloat hemOS Linux desktop theme.</p></div>
+    </article>
+    <article class="card" id="item-hemos-DesktopApp-19" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="1" data-search="hemos.desktopapp pub struct desktopapp parsed linux `.desktop` application entry. linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">struct</span>
+        <a class="item-name mono" href="#item-hemos-DesktopApp-19">DesktopApp</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">linux_os.blood:19</span>
+      </div>
+      <pre class="sig mono">pub struct DesktopApp</pre>
+      <div class="doc"><p>Parsed Linux <code>.desktop</code> application entry.</p></div>
+    </article>
+    <article class="card" id="item-hemos-HostMetrics-28" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="1" data-search="hemos.hostmetrics pub struct hostmetrics live linux host telemetry parsed from `/proc/*` and `/sys/class/power_supply/*`. linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">struct</span>
+        <a class="item-name mono" href="#item-hemos-HostMetrics-28">HostMetrics</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">linux_os.blood:28</span>
+      </div>
+      <pre class="sig mono">pub struct HostMetrics</pre>
+      <div class="doc"><p>Live Linux host telemetry parsed from <code>/proc/*</code> and <code>/sys/class/power_supply/*</code>.</p></div>
+    </article>
+    <article class="card" id="item-hemos-SandboxSpec-38" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="1" data-search="hemos.sandboxspec pub struct sandboxspec capability-scoped linux sandbox specification (compiled to `bwrap` arguments). linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">struct</span>
+        <a class="item-name mono" href="#item-hemos-SandboxSpec-38">SandboxSpec</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">linux_os.blood:38</span>
+      </div>
+      <pre class="sig mono">pub struct SandboxSpec</pre>
+      <div class="doc"><p>Capability-scoped Linux sandbox specification (compiled to <code>bwrap</code> arguments).</p></div>
+    </article>
+    <article class="card" id="item-hemos-theme_palette-47" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.theme_palette pub fn theme_palette(t: desktoptheme) -&gt; themepalette  linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-theme_palette-47">theme_palette</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">linux_os.blood:47</span>
+      </div>
+      <pre class="sig mono">pub fn theme_palette(t: DesktopTheme) -&gt; ThemePalette</pre>
+    </article>
+    <article class="card" id="item-hemos-next_desktop_theme-72" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.next_desktop_theme pub fn next_desktop_theme(t: desktoptheme) -&gt; desktoptheme  linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-next_desktop_theme-72">next_desktop_theme</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">linux_os.blood:72</span>
+      </div>
+      <pre class="sig mono">pub fn next_desktop_theme(t: DesktopTheme) -&gt; DesktopTheme</pre>
+    </article>
+    <article class="card" id="item-hemos-generate_sway_config-89" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.generate_sway_config pub fn generate_sway_config(t: desktoptheme, term_cmd: str) -&gt; str generates a sleek, chill, zero-bloat wayland `sway` compositor config driven by `hemos`. linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-generate_sway_config-89">generate_sway_config</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">linux_os.blood:89</span>
+      </div>
+      <pre class="sig mono">pub fn generate_sway_config(t: DesktopTheme, term_cmd: str) -&gt; str</pre>
+      <div class="doc"><p>Generates a sleek, chill, zero-bloat Wayland <code>sway</code> compositor config driven by <code>hemos</code>.</p></div>
+    </article>
+    <article class="card" id="item-hemos-generate_hyprland_config-167" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.generate_hyprland_config pub fn generate_hyprland_config(t: desktoptheme, term_cmd: str) -&gt; str generates a sleek, zero-bloat hyprland dwindle config (`hyprland.conf`) in true arch/omarchy spirit. linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-generate_hyprland_config-167">generate_hyprland_config</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">linux_os.blood:167</span>
+      </div>
+      <pre class="sig mono">pub fn generate_hyprland_config(t: DesktopTheme, term_cmd: str) -&gt; str</pre>
+      <div class="doc"><p>Generates a sleek, zero-bloat Hyprland dwindle config (<code>hyprland.conf</code>) in true Arch/Omarchy spirit.</p></div>
+    </article>
+    <article class="card" id="item-hemos-generate_foot_config-236" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.generate_foot_config pub fn generate_foot_config(t: desktoptheme) -&gt; str generates a matching zero-bloat `foot` terminal theme (`foot.ini`). linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-generate_foot_config-236">generate_foot_config</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">linux_os.blood:236</span>
+      </div>
+      <pre class="sig mono">pub fn generate_foot_config(t: DesktopTheme) -&gt; str</pre>
+      <div class="doc"><p>Generates a matching zero-bloat <code>foot</code> terminal theme (<code>foot.ini</code>).</p></div>
+    </article>
+    <article class="card" id="item-hemos-generate_ghostty_config-254" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.generate_ghostty_config pub fn generate_ghostty_config(t: desktoptheme) -&gt; str generates a matching zero-bloat `ghostty` terminal config (`ghostty.conf`). linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-generate_ghostty_config-254">generate_ghostty_config</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">linux_os.blood:254</span>
+      </div>
+      <pre class="sig mono">pub fn generate_ghostty_config(t: DesktopTheme) -&gt; str</pre>
+      <div class="doc"><p>Generates a matching zero-bloat <code>ghostty</code> terminal config (<code>ghostty.conf</code>).</p></div>
+    </article>
+    <article class="card" id="item-hemos-generate_tmux_config-272" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.generate_tmux_config pub fn generate_tmux_config(t: desktoptheme) -&gt; str generates a matching minimal zero-bloat `tmux.conf` synced to the active hemos theme. linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-generate_tmux_config-272">generate_tmux_config</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">linux_os.blood:272</span>
+      </div>
+      <pre class="sig mono">pub fn generate_tmux_config(t: DesktopTheme) -&gt; str</pre>
+      <div class="doc"><p>Generates a matching minimal zero-bloat <code>tmux.conf</code> synced to the active hemOS theme.</p></div>
+    </article>
+    <article class="card" id="item-hemos-generate_nvim_theme-290" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.generate_nvim_theme pub fn generate_nvim_theme(t: desktoptheme) -&gt; str generates a matching sleek minimal neovim colorscheme (`nvim-theme.lua`). linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-generate_nvim_theme-290">generate_nvim_theme</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">linux_os.blood:290</span>
+      </div>
+      <pre class="sig mono">pub fn generate_nvim_theme(t: DesktopTheme) -&gt; str</pre>
+      <div class="doc"><p>Generates a matching sleek minimal Neovim colorscheme (<code>nvim-theme.lua</code>).</p></div>
+    </article>
+    <article class="card" id="item-hemos-generate_mcp_hub_json-309" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.generate_mcp_hub_json pub fn generate_mcp_hub_json(servers: [str]) -&gt; str generates a ready-to-use mcp json config for ai coding agents referencing all installed blood devtools. linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-generate_mcp_hub_json-309">generate_mcp_hub_json</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">linux_os.blood:309</span>
+      </div>
+      <pre class="sig mono">pub fn generate_mcp_hub_json(servers: [str]) -&gt; str</pre>
+      <div class="doc"><p>Generates a ready-to-use MCP JSON config for AI coding agents referencing all installed Blood DevTools.</p></div>
+    </article>
+    <article class="card" id="item-hemos-parse_desktop_entry-337" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.parse_desktop_entry pub fn parse_desktop_entry(text: str) -&gt; option&lt;desktopapp&gt; parses a single linux `.desktop` file into a `desktopapp` (returns `.none` if hidden/non-app). linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-parse_desktop_entry-337">parse_desktop_entry</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">linux_os.blood:337</span>
+      </div>
+      <pre class="sig mono">pub fn parse_desktop_entry(text: str) -&gt; Option&lt;DesktopApp&gt;</pre>
+      <div class="doc"><p>Parses a single Linux <code>.desktop</code> file into a <code>DesktopApp</code> (returns <code>.None</code> if hidden/non-app).</p></div>
+    </article>
+    <article class="card" id="item-hemos-fuzzy_score-378" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.fuzzy_score pub fn fuzzy_score(query: str, candidate: str) -&gt; u64 case-insensitive subsequence/substring fuzzy match score (0 = no match, higher = better). linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-fuzzy_score-378">fuzzy_score</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">linux_os.blood:378</span>
+      </div>
+      <pre class="sig mono">pub fn fuzzy_score(query: str, candidate: str) -&gt; u64</pre>
+      <div class="doc"><p>Case-insensitive subsequence/substring fuzzy match score (0 = no match, higher = better).</p></div>
+    </article>
+    <article class="card" id="item-hemos-parse_host_metrics-421" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.parse_host_metrics pub fn parse_host_metrics(meminfo: str, uptime_raw: str, bat_raw: str) -&gt; hostmetrics parses `/proc/meminfo`, `/proc/uptime`, and optional battery capacity text into `hostmetrics`. linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-parse_host_metrics-421">parse_host_metrics</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">linux_os.blood:421</span>
+      </div>
+      <pre class="sig mono">pub fn parse_host_metrics(meminfo: str, uptime_raw: str, bat_raw: str) -&gt; HostMetrics</pre>
+      <div class="doc"><p>Parses <code>/proc/meminfo</code>, <code>/proc/uptime</code>, and optional battery capacity text into <code>HostMetrics</code>.</p></div>
+    </article>
+    <article class="card" id="item-hemos-format_swaybar_blocks-450" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.format_swaybar_blocks pub fn format_swaybar_blocks(m: hostmetrics, load1: str, theme: desktoptheme, clock_str: str) -&gt; str formats a single `i3bar`/`swaybar` json protocol block array for `hemos bar`. linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-format_swaybar_blocks-450">format_swaybar_blocks</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">linux_os.blood:450</span>
+      </div>
+      <pre class="sig mono">pub fn format_swaybar_blocks(m: HostMetrics, load1: str, theme: DesktopTheme, clock_str: str) -&gt; str</pre>
+      <div class="doc"><p>Formats a single <code>i3bar</code>/<code>swaybar</code> JSON protocol block array for <code>hemos bar</code>.</p></div>
+    </article>
+    <article class="card" id="item-hemos-parse_sandbox_caps-468" data-pure="1" data-effectful="0" data-fallible="1" data-svc="0" data-type="0" data-search="hemos.parse_sandbox_caps pub fn parse_sandbox_caps(cap_specs: [str]) -&gt; sandboxspec fails { kernelerror } parses a list of `--cap` strings (`fs.read:/path`, `fs.write:/path`, `net`, `wayland`, `audio`, `gpu`) into a `sandboxspec`. linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-parse_sandbox_caps-468">parse_sandbox_caps</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="badge b-fails mono">fails { KernelError }</span>
+        <span class="src-loc mono">linux_os.blood:468</span>
+      </div>
+      <pre class="sig mono">pub fn parse_sandbox_caps(cap_specs: [str]) -&gt; SandboxSpec fails { KernelError }</pre>
+      <div class="doc"><p>Parses a list of <code>--cap</code> strings (<code>fs.read:/path</code>, <code>fs.write:/path</code>, <code>net</code>, <code>wayland</code>, <code>audio</code>, <code>gpu</code>) into a <code>SandboxSpec</code>.</p></div>
+    </article>
+    <article class="card" id="item-hemos-build_bwrap_args-500" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.build_bwrap_args pub fn build_bwrap_args(spec: sandboxspec, runtime_dir: str, wayland_display: str, cmd: [str]) -&gt; vec&lt;str&gt; compiles a `sandboxspec` + command into least-privilege linux `bwrap` (bubblewrap) namespace arguments. linux_os.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-build_bwrap_args-500">build_bwrap_args</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">linux_os.blood:500</span>
+      </div>
+      <pre class="sig mono">pub fn build_bwrap_args(spec: SandboxSpec, runtime_dir: str, wayland_display: str, cmd: [str]) -&gt; Vec&lt;str&gt;</pre>
+      <div class="doc"><p>Compiles a <code>SandboxSpec</code> + command into least-privilege Linux <code>bwrap</code> (bubblewrap) namespace arguments.</p></div>
+    </article>
+    <article class="card" id="item-hemos-run_kernel_selftest-52" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.run_kernel_selftest pub fn run_kernel_selftest(mut k: kernel) -&gt; str runs an automated kernel self-test verifying isolation, delegation, cascade revocation, ipc, and page reclamation. shell.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-run_kernel_selftest-52">run_kernel_selftest</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">shell.blood:52</span>
+      </div>
+      <pre class="sig mono">pub fn run_kernel_selftest(mut k: Kernel) -&gt; str</pre>
+      <div class="doc"><p>Runs an automated kernel self-test verifying isolation, delegation, cascade revocation, IPC, and page reclamation.</p></div>
+    </article>
+    <article class="card" id="item-hemos-exec_shell_line-109" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.exec_shell_line pub fn exec_shell_line(mut k: kernel, raw_line: str) -&gt; str executes a single shell command against `k` as pid 1 (`init`) and returns formatted output. shell.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-exec_shell_line-109">exec_shell_line</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">shell.blood:109</span>
+      </div>
+      <pre class="sig mono">pub fn exec_shell_line(mut k: Kernel, raw_line: str) -&gt; str</pre>
+      <div class="doc"><p>Executes a single shell command against <code>k</code> as PID 1 (<code>init</code>) and returns formatted output.</p></div>
+    </article>
+    <article class="card" id="item-hemos-VERSION-3" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.version pub const version: str = &quot;0.5.0&quot;  types.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">const</span>
+        <a class="item-name mono" href="#item-hemos-VERSION-3">VERSION</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">types.blood:3</span>
+      </div>
+      <pre class="sig mono">pub const VERSION: str = &quot;0.5.0&quot;</pre>
+    </article>
+    <article class="card" id="item-hemos-PAGE_SIZE-4" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.page_size pub const page_size: u64 = 4096  types.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">const</span>
+        <a class="item-name mono" href="#item-hemos-PAGE_SIZE-4">PAGE_SIZE</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">types.blood:4</span>
+      </div>
+      <pre class="sig mono">pub const PAGE_SIZE: u64 = 4096</pre>
+    </article>
+    <article class="card" id="item-hemos-TOTAL_PAGES-5" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.total_pages pub const total_pages: u64 = 256  types.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">const</span>
+        <a class="item-name mono" href="#item-hemos-TOTAL_PAGES-5">TOTAL_PAGES</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">types.blood:5</span>
+      </div>
+      <pre class="sig mono">pub const TOTAL_PAGES: u64 = 256</pre>
+    </article>
+    <article class="card" id="item-hemos-KernelError-7" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="1" data-search="hemos.kernelerror pub struct kernelerror  types.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">struct</span>
+        <a class="item-name mono" href="#item-hemos-KernelError-7">KernelError</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">types.blood:7</span>
+      </div>
+      <pre class="sig mono">pub struct KernelError</pre>
+    </article>
+    <article class="card" id="item-hemos-CapKind-13" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="1" data-search="hemos.capkind pub enum capkind  types.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">enum</span>
+        <a class="item-name mono" href="#item-hemos-CapKind-13">CapKind</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">types.blood:13</span>
+      </div>
+      <pre class="sig mono">pub enum CapKind</pre>
+    </article>
+    <article class="card" id="item-hemos-cap_name-25" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.cap_name pub fn cap_name(k: capkind) -&gt; str  types.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-cap_name-25">cap_name</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">types.blood:25</span>
+      </div>
+      <pre class="sig mono">pub fn cap_name(k: CapKind) -&gt; str</pre>
+    </article>
+    <article class="card" id="item-hemos-parse_cap-39" data-pure="1" data-effectful="0" data-fallible="1" data-svc="0" data-type="0" data-search="hemos.parse_cap pub fn parse_cap(raw: str) -&gt; capkind fails { kernelerror }  types.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-parse_cap-39">parse_cap</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="badge b-fails mono">fails { KernelError }</span>
+        <span class="src-loc mono">types.blood:39</span>
+      </div>
+      <pre class="sig mono">pub fn parse_cap(raw: str) -&gt; CapKind fails { KernelError }</pre>
+    </article>
+    <article class="card" id="item-hemos-TaskState-54" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="1" data-search="hemos.taskstate pub enum taskstate  types.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">enum</span>
+        <a class="item-name mono" href="#item-hemos-TaskState-54">TaskState</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">types.blood:54</span>
+      </div>
+      <pre class="sig mono">pub enum TaskState</pre>
+    </article>
+    <article class="card" id="item-hemos-task_state_name-61" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.task_state_name pub fn task_state_name(s: taskstate) -&gt; str  types.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-task_state_name-61">task_state_name</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">types.blood:61</span>
+      </div>
+      <pre class="sig mono">pub fn task_state_name(s: TaskState) -&gt; str</pre>
+    </article>
+    <article class="card" id="item-hemos-CapToken-71" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="1" data-search="hemos.captoken pub struct captoken unforgeable kernel capability token (no ambient root!). types.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">struct</span>
+        <a class="item-name mono" href="#item-hemos-CapToken-71">CapToken</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">types.blood:71</span>
+      </div>
+      <pre class="sig mono">pub struct CapToken</pre>
+      <div class="doc"><p>Unforgeable kernel capability token (no ambient root!).</p></div>
+    </article>
+    <article class="card" id="item-hemos-Task-81" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="1" data-search="hemos.task pub struct task process control block (pcb) for an isolated user/service task. types.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">struct</span>
+        <a class="item-name mono" href="#item-hemos-Task-81">Task</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">types.blood:81</span>
+      </div>
+      <pre class="sig mono">pub struct Task</pre>
+      <div class="doc"><p>Process Control Block (PCB) for an isolated user/service task.</p></div>
+    </article>
+    <article class="card" id="item-hemos-IpcMessage-92" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="1" data-search="hemos.ipcmessage pub struct ipcmessage typed ipc message (structured payload, never untyped raw streams). types.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">struct</span>
+        <a class="item-name mono" href="#item-hemos-IpcMessage-92">IpcMessage</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">types.blood:92</span>
+      </div>
+      <pre class="sig mono">pub struct IpcMessage</pre>
+      <div class="doc"><p>Typed IPC message (structured payload, never untyped raw streams).</p></div>
+    </article>
+    <article class="card" id="item-hemos-PageAllocator-102" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="1" data-search="hemos.pageallocator pub struct pageallocator physical 4 kib page frame allocator (bitmap-backed, double-free proof). types.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">struct</span>
+        <a class="item-name mono" href="#item-hemos-PageAllocator-102">PageAllocator</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">types.blood:102</span>
+      </div>
+      <pre class="sig mono">pub struct PageAllocator</pre>
+      <div class="doc"><p>Physical 4 KiB page frame allocator (bitmap-backed, double-free proof).</p></div>
+    </article>
+    <article class="card" id="item-hemos-Kernel-108" data-pure="0" data-effectful="0" data-fallible="0" data-svc="0" data-type="1" data-search="hemos.kernel pub struct kernel coherent microkernel state (pure in-memory, 0 host deps, portable to bare metal). types.blood">
+      <div class="card-head">
+        <span class="badge b-kind mono">struct</span>
+        <a class="item-name mono" href="#item-hemos-Kernel-108">Kernel</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="src-loc mono">types.blood:108</span>
+      </div>
+      <pre class="sig mono">pub struct Kernel</pre>
+      <div class="doc"><p>Coherent microkernel state (pure in-memory, 0 host deps, portable to bare metal).</p></div>
+    </article>
+    <article class="card" id="item-hemos-to_lower_ascii-123" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.to_lower_ascii pub fn to_lower_ascii(s: str) -&gt; str  types.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-to_lower_ascii-123">to_lower_ascii</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">types.blood:123</span>
+      </div>
+      <pre class="sig mono">pub fn to_lower_ascii(s: str) -&gt; str</pre>
+    </article>
+    <article class="card" id="item-hemos-slice_str-133" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos.slice_str pub fn slice_str(s: str, start: u64, end: u64) -&gt; str  types.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-slice_str-133">slice_str</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">types.blood:133</span>
+      </div>
+      <pre class="sig mono">pub fn slice_str(s: str, start: u64, end: u64) -&gt; str</pre>
+    </article>
+    <article class="card" id="item-hemos-vfs_list-4" data-pure="1" data-effectful="0" data-fallible="1" data-svc="0" data-type="0" data-search="hemos.vfs_list pub fn vfs_list(k: kernel, caller_pid: u64, dir_in: str) -&gt; vec&lt;str&gt; fails { kernelerror } lists entries in a directory under the unified structured vfs (`/`, `/sys`, `/etc`, `/home`, `/tmp`). vfs.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-vfs_list-4">vfs_list</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="badge b-fails mono">fails { KernelError }</span>
+        <span class="src-loc mono">vfs.blood:4</span>
+      </div>
+      <pre class="sig mono">pub fn vfs_list(k: Kernel, caller_pid: u64, dir_in: str) -&gt; Vec&lt;str&gt; fails { KernelError }</pre>
+      <div class="doc"><p>Lists entries in a directory under the unified structured VFS (<code>/</code>, <code>/sys</code>, <code>/etc</code>, <code>/home</code>, <code>/tmp</code>).</p></div>
+    </article>
+    <article class="card" id="item-hemos-vfs_read-31" data-pure="1" data-effectful="0" data-fallible="1" data-svc="0" data-type="0" data-search="hemos.vfs_read pub fn vfs_read(k: kernel, caller_pid: u64, path_in: str) -&gt; str fails { kernelerror } reads a file or live structured `/sys/*` virtual object (capability-checked!). vfs.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-vfs_read-31">vfs_read</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="badge b-fails mono">fails { KernelError }</span>
+        <span class="src-loc mono">vfs.blood:31</span>
+      </div>
+      <pre class="sig mono">pub fn vfs_read(k: Kernel, caller_pid: u64, path_in: str) -&gt; str fails { KernelError }</pre>
+      <div class="doc"><p>Reads a file or live structured <code>/sys/*</code> virtual object (capability-checked!).</p></div>
+    </article>
+    <article class="card" id="item-hemos-vfs_write-84" data-pure="1" data-effectful="0" data-fallible="1" data-svc="0" data-type="0" data-search="hemos.vfs_write pub fn vfs_write(mut k: kernel, caller_pid: u64, path_in: str, content: str) fails { kernelerror } writes a mutable file in the vfs (read-only `/sys/*` is kernel-protected!). vfs.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos-vfs_write-84">vfs_write</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="badge b-fails mono">fails { KernelError }</span>
+        <span class="src-loc mono">vfs.blood:84</span>
+      </div>
+      <pre class="sig mono">pub fn vfs_write(mut k: Kernel, caller_pid: u64, path_in: str, content: str) fails { KernelError }</pre>
+      <div class="doc"><p>Writes a mutable file in the VFS (read-only <code>/sys/*</code> is kernel-protected!).</p></div>
+    </article>
+  </section>
+  <section class="ns-section" id="ns-hemos_cli">
+    <h2 class="ns-heading"><span>namespace</span> hemos_cli</h2>
+    <article class="card" id="item-hemos_cli-cmd_status-59" data-pure="0" data-effectful="1" data-fallible="0" data-svc="0" data-type="0" data-search="hemos_cli.cmd_status pub fn cmd_status(json_mode: bool) -&gt; u8 needs { std.sys.env, std.sys.fs, std.sys.process, std.sys.stdio }  cli/linux.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos_cli-cmd_status-59">cmd_status</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-needs mono">needs { std.sys.Env }</span>
+        <span class="badge b-needs mono">needs { std.sys.Fs }</span>
+        <span class="badge b-needs mono">needs { std.sys.Process }</span>
+        <span class="badge b-needs mono">needs { std.sys.Stdio }</span>
+        <span class="src-loc mono">cli/linux.blood:59</span>
+      </div>
+      <pre class="sig mono">pub fn cmd_status(json_mode: bool) -&gt; u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }</pre>
+    </article>
+    <article class="card" id="item-hemos_cli-cmd_bar-86" data-pure="0" data-effectful="1" data-fallible="0" data-svc="0" data-type="0" data-search="hemos_cli.cmd_bar pub fn cmd_bar(once: bool) -&gt; u8 needs { std.sys.env, std.sys.fs, std.sys.process, std.sys.stdio }  cli/linux.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos_cli-cmd_bar-86">cmd_bar</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-needs mono">needs { std.sys.Env }</span>
+        <span class="badge b-needs mono">needs { std.sys.Fs }</span>
+        <span class="badge b-needs mono">needs { std.sys.Process }</span>
+        <span class="badge b-needs mono">needs { std.sys.Stdio }</span>
+        <span class="src-loc mono">cli/linux.blood:86</span>
+      </div>
+      <pre class="sig mono">pub fn cmd_bar(once: bool) -&gt; u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }</pre>
+    </article>
+    <article class="card" id="item-hemos_cli-cmd_apps-125" data-pure="0" data-effectful="1" data-fallible="0" data-svc="0" data-type="0" data-search="hemos_cli.cmd_apps pub fn cmd_apps(query: str, do_launch: bool) -&gt; u8 needs { std.sys.env, std.sys.fs, std.sys.process, std.sys.stdio }  cli/linux.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos_cli-cmd_apps-125">cmd_apps</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-needs mono">needs { std.sys.Env }</span>
+        <span class="badge b-needs mono">needs { std.sys.Fs }</span>
+        <span class="badge b-needs mono">needs { std.sys.Process }</span>
+        <span class="badge b-needs mono">needs { std.sys.Stdio }</span>
+        <span class="src-loc mono">cli/linux.blood:125</span>
+      </div>
+      <pre class="sig mono">pub fn cmd_apps(query: str, do_launch: bool) -&gt; u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }</pre>
+    </article>
+    <article class="card" id="item-hemos_cli-write_session_configs-182" data-pure="0" data-effectful="1" data-fallible="0" data-svc="0" data-type="0" data-search="hemos_cli.write_session_configs pub fn write_session_configs(th: hemos.desktoptheme) -&gt; u8 needs { std.sys.env, std.sys.fs, std.sys.process, std.sys.stdio }  cli/linux.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos_cli-write_session_configs-182">write_session_configs</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-needs mono">needs { std.sys.Env }</span>
+        <span class="badge b-needs mono">needs { std.sys.Fs }</span>
+        <span class="badge b-needs mono">needs { std.sys.Process }</span>
+        <span class="badge b-needs mono">needs { std.sys.Stdio }</span>
+        <span class="src-loc mono">cli/linux.blood:182</span>
+      </div>
+      <pre class="sig mono">pub fn write_session_configs(th: hemos.DesktopTheme) -&gt; u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }</pre>
+    </article>
+    <article class="card" id="item-hemos_cli-cmd_ai-248" data-pure="0" data-effectful="1" data-fallible="0" data-svc="0" data-type="0" data-search="hemos_cli.cmd_ai pub fn cmd_ai(sub: str) -&gt; u8 needs { std.sys.process, std.sys.stdio }  cli/linux.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos_cli-cmd_ai-248">cmd_ai</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-needs mono">needs { std.sys.Process }</span>
+        <span class="badge b-needs mono">needs { std.sys.Stdio }</span>
+        <span class="src-loc mono">cli/linux.blood:248</span>
+      </div>
+      <pre class="sig mono">pub fn cmd_ai(sub: str) -&gt; u8 needs { std.sys.Process, std.sys.Stdio }</pre>
+    </article>
+    <article class="card" id="item-hemos_cli-cmd_theme-276" data-pure="0" data-effectful="1" data-fallible="0" data-svc="0" data-type="0" data-search="hemos_cli.cmd_theme pub fn cmd_theme(arg: str) -&gt; u8 needs { std.sys.env, std.sys.fs, std.sys.process, std.sys.stdio }  cli/linux.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos_cli-cmd_theme-276">cmd_theme</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-needs mono">needs { std.sys.Env }</span>
+        <span class="badge b-needs mono">needs { std.sys.Fs }</span>
+        <span class="badge b-needs mono">needs { std.sys.Process }</span>
+        <span class="badge b-needs mono">needs { std.sys.Stdio }</span>
+        <span class="src-loc mono">cli/linux.blood:276</span>
+      </div>
+      <pre class="sig mono">pub fn cmd_theme(arg: str) -&gt; u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }</pre>
+    </article>
+    <article class="card" id="item-hemos_cli-cmd_run-295" data-pure="0" data-effectful="1" data-fallible="0" data-svc="0" data-type="0" data-search="hemos_cli.cmd_run pub fn cmd_run(args: [str]) -&gt; u8 needs { std.sys.env, std.sys.process, std.sys.stdio }  cli/linux.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos_cli-cmd_run-295">cmd_run</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-needs mono">needs { std.sys.Env }</span>
+        <span class="badge b-needs mono">needs { std.sys.Process }</span>
+        <span class="badge b-needs mono">needs { std.sys.Stdio }</span>
+        <span class="src-loc mono">cli/linux.blood:295</span>
+      </div>
+      <pre class="sig mono">pub fn cmd_run(args: [str]) -&gt; u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio }</pre>
+    </article>
+    <article class="card" id="item-hemos_cli-cmd_doctor-351" data-pure="0" data-effectful="1" data-fallible="0" data-svc="0" data-type="0" data-search="hemos_cli.cmd_doctor pub fn cmd_doctor() -&gt; u8 needs { std.sys.env, std.sys.fs, std.sys.process, std.sys.stdio }  cli/linux.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos_cli-cmd_doctor-351">cmd_doctor</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-needs mono">needs { std.sys.Env }</span>
+        <span class="badge b-needs mono">needs { std.sys.Fs }</span>
+        <span class="badge b-needs mono">needs { std.sys.Process }</span>
+        <span class="badge b-needs mono">needs { std.sys.Stdio }</span>
+        <span class="src-loc mono">cli/linux.blood:351</span>
+      </div>
+      <pre class="sig mono">pub fn cmd_doctor() -&gt; u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }</pre>
+    </article>
+    <article class="card" id="item-hemos_cli-main-204" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos_cli.main pub fn main() -&gt; u8  cli/main.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos_cli-main-204">main</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">cli/main.blood:204</span>
+      </div>
+      <pre class="sig mono">pub fn main() -&gt; u8</pre>
+    </article>
+    <article class="card" id="item-hemos_cli-slice_str-3" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos_cli.slice_str pub fn slice_str(s: str, start: u64, end_idx: u64) -&gt; str  cli/mcp.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos_cli-slice_str-3">slice_str</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">cli/mcp.blood:3</span>
+      </div>
+      <pre class="sig mono">pub fn slice_str(s: str, start: u64, end_idx: u64) -&gt; str</pre>
+    </article>
+    <article class="card" id="item-hemos_cli-handle_mcp_request-61" data-pure="1" data-effectful="0" data-fallible="0" data-svc="0" data-type="0" data-search="hemos_cli.handle_mcp_request pub fn handle_mcp_request(mut k: hemos.kernel, line: str) -&gt; option&lt;str&gt;  cli/mcp.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos_cli-handle_mcp_request-61">handle_mcp_request</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-pure mono">PURE</span>
+        <span class="src-loc mono">cli/mcp.blood:61</span>
+      </div>
+      <pre class="sig mono">pub fn handle_mcp_request(mut k: hemos.Kernel, line: str) -&gt; Option&lt;str&gt;</pre>
+    </article>
+    <article class="card" id="item-hemos_cli-run_mcp_server-108" data-pure="0" data-effectful="1" data-fallible="0" data-svc="0" data-type="0" data-search="hemos_cli.run_mcp_server pub fn run_mcp_server() -&gt; u8 needs { std.sys.stdio }  cli/mcp.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos_cli-run_mcp_server-108">run_mcp_server</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-needs mono">needs { std.sys.Stdio }</span>
+        <span class="src-loc mono">cli/mcp.blood:108</span>
+      </div>
+      <pre class="sig mono">pub fn run_mcp_server() -&gt; u8 needs { std.sys.Stdio }</pre>
+    </article>
+    <article class="card" id="item-hemos_cli-cmd_launch_tui-94" data-pure="0" data-effectful="1" data-fallible="0" data-svc="0" data-type="0" data-search="hemos_cli.cmd_launch_tui pub fn cmd_launch_tui() -&gt; u8 needs { std.sys.env, std.sys.fs, std.sys.process, std.sys.stdio } interactive raw-mode fuzzy launcher (`hemos launch`). cli/tui.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos_cli-cmd_launch_tui-94">cmd_launch_tui</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-needs mono">needs { std.sys.Env }</span>
+        <span class="badge b-needs mono">needs { std.sys.Fs }</span>
+        <span class="badge b-needs mono">needs { std.sys.Process }</span>
+        <span class="badge b-needs mono">needs { std.sys.Stdio }</span>
+        <span class="src-loc mono">cli/tui.blood:94</span>
+      </div>
+      <pre class="sig mono">pub fn cmd_launch_tui() -&gt; u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }</pre>
+      <div class="doc"><p>Interactive raw-mode fuzzy launcher (<code>hemos launch</code>).</p></div>
+    </article>
+    <article class="card" id="item-hemos_cli-cmd_hub-167" data-pure="0" data-effectful="1" data-fallible="0" data-svc="0" data-type="0" data-search="hemos_cli.cmd_hub pub fn cmd_hub(once: bool) -&gt; u8 needs { std.sys.env, std.sys.fs, std.sys.process, std.sys.stdio } interactive ai &amp; dev hub tui (`hemos hub` — press `t` theme, `m` export mcp, `r` refresh, `q` quit). cli/tui.blood">
+      <div class="card-head">
+        <span class="badge b-kind-fn mono">fn</span>
+        <a class="item-name mono" href="#item-hemos_cli-cmd_hub-167">cmd_hub</a>
+        <span class="badge b-pub mono">pub</span>
+        <span class="badge b-needs mono">needs { std.sys.Env }</span>
+        <span class="badge b-needs mono">needs { std.sys.Fs }</span>
+        <span class="badge b-needs mono">needs { std.sys.Process }</span>
+        <span class="badge b-needs mono">needs { std.sys.Stdio }</span>
+        <span class="src-loc mono">cli/tui.blood:167</span>
+      </div>
+      <pre class="sig mono">pub fn cmd_hub(once: bool) -&gt; u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }</pre>
+      <div class="doc"><p>Interactive AI &amp; Dev Hub TUI (<code>hemos hub</code> — press <code>t</code> theme, <code>m</code> export MCP, <code>r</code> refresh, <code>q</code> quit).</p></div>
+    </article>
+  </section>
+  <footer class="footer"><span>Generated by <strong>Serum v1.0.0</strong> (pure Blood, zero dependencies)</span><span><a href="llms.txt">Download llms.txt</a></span></footer>
+</main>
+</div>
+<script>
+(function(){
+  var activeFilter = 'all';
+  var searchInput = document.getElementById('serum-search');
+  var pills = document.querySelectorAll('.pill');
+  var cards = document.querySelectorAll('.card');
+  var sections = document.querySelectorAll('.ns-section');
+  var meta = document.getElementById('result-meta');
+  var empty = document.getElementById('empty-state');
+  function applyFilters(){
+    var q = (searchInput.value || '').trim().toLowerCase();
+    var shown = 0;
+    for (var i = 0; i < cards.length; i++) {
+      var c = cards[i];
+      var okFilter = true;
+      if (activeFilter === 'pure') okFilter = c.getAttribute('data-pure') === '1';
+      else if (activeFilter === 'effectful') okFilter = c.getAttribute('data-effectful') === '1';
+      else if (activeFilter === 'fallible') okFilter = c.getAttribute('data-fallible') === '1';
+      else if (activeFilter === 'services') okFilter = c.getAttribute('data-svc') === '1';
+      else if (activeFilter === 'types') okFilter = c.getAttribute('data-type') === '1';
+      var hay = c.getAttribute('data-search') || '';
+      var okSearch = !q || hay.indexOf(q) !== -1;
+      var vis = okFilter && okSearch;
+      c.style.display = vis ? '' : 'none';
+      if (vis) shown++;
+    }
+    for (var j = 0; j < sections.length; j++) {
+      var sec = sections[j];
+      var secCards = sec.querySelectorAll('.card');
+      var any = false;
+      for (var k = 0; k < secCards.length; k++) {
+        if (secCards[k].style.display !== 'none') { any = true; break; }
+      }
+      sec.style.display = any ? '' : 'none';
+    }
+    meta.textContent = 'Showing ' + shown + ' of ' + cards.length + ' items';
+    empty.style.display = shown === 0 ? 'block' : 'none';
+  }
+  for (var p = 0; p < pills.length; p++) {
+    pills[p].addEventListener('click', function(){
+      for (var r = 0; r < pills.length; r++) pills[r].classList.remove('active');
+      this.classList.add('active');
+      activeFilter = this.getAttribute('data-filter');
+      applyFilters();
+    });
+  }
+  searchInput.addEventListener('input', applyFilters);
+  document.addEventListener('keydown', function(e){
+    if (e.key === '/' && document.activeElement !== searchInput) {
+      e.preventDefault(); searchInput.focus(); searchInput.select();
+    } else if (e.key === 'Escape' && document.activeElement === searchInput) {
+      searchInput.value = ''; searchInput.blur(); applyFilters();
+    }
+  });
+  applyFilters();
+})();
+</script>
+</body>
+</html>

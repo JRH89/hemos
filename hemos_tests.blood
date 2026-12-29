@@ -141,15 +141,29 @@ test "linux desktop OS generates sway/foot configs, parses .desktop apps, teleme
     let servers: Vec<str> = ["hemos", "lancet"]
     let mcp_json = generate_mcp_hub_json(servers.view_of())
     assert(mcp_json.contains("\"hemos\"") && mcp_json.contains("\"lancet\""))
+    // Must be valid strict JSON (no trailing comma on last entry!)
+    assert(mcp_json.contains("[\"mcp\"] },\n    \"lancet\"") && !mcp_json.contains("[\"mcp\"] },\n  }"))
+    let mcp_raw = std.bytes.of_str(mcp_json)
+    let mcp_cur = std.json.Cursor.new(mcp_raw.view_of())
+    assert((try mcp_cur.field("mcpServers")).is_ok())
     assert(next_desktop_theme(.Obsidian) == .Dusk && next_desktop_theme(.Nord) == .Obsidian)
 
-    // 2. .desktop entry parser & fuzzy matcher
-    let entry = "[Desktop Entry]\nType=Application\nName=Ghostty\nExec=ghostty %U\nComment=Fast terminal\n"
+    // 2. .desktop entry parser & fuzzy matcher (including hidden, comments, sections, terminal, spaces)
+    let entry = "# comment\n\n[Other]\nName=Wrong\n[Desktop Entry]\nType=Application\nName=Ghostty\nExec=ghostty  %U  --flag\nComment=Fast terminal\nTerminal=true\n"
     let parsed = parse_desktop_entry(entry)
     assert(parsed.is_some())
     if parsed is .Some(app) {
-        assert(app.name == "Ghostty" && app.exec == "ghostty")
+        assert(app.name == "Ghostty" && app.exec == "ghostty --flag" && app.terminal)
     }
+    let plain_app = parse_desktop_entry("[Desktop Entry]\nName=Simple\nExec=simple\n")
+    assert(plain_app.is_some())
+    if plain_app is .Some(a2) {
+        assert(!a2.terminal && a2.exec == "simple")
+    }
+    assert(parse_desktop_entry("[Desktop Entry]\nType=Application\nNoDisplay=true\nName=Hidden\nExec=h\n").is_none())
+    assert(parse_desktop_entry("[Desktop Entry]\nType=Application\nHidden=true\nName=Hidden2\nExec=h\n").is_none())
+    assert(parse_desktop_entry("[Desktop Entry]\nType=Link\nName=Web\nExec=w\n").is_none())
+    assert(parse_desktop_entry("Name=NoSection\nExec=x\n").is_none())
     assert(fuzzy_score("gho", "Ghostty") > fuzzy_score("gty", "Ghostty"))
     assert(fuzzy_score("zzz", "Ghostty") == 0)
 
