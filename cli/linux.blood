@@ -42,8 +42,8 @@ priv fn bin_exists(name: str) -> bool needs { std.sys.Process } {
 }
 
 priv fn detect_terminal() -> str needs { std.sys.Process } {
+    if bin_exists("ghostty") { return "ghostty --config-file=~/.config/hemos/ghostty.conf" }
     if bin_exists("foot") { return "foot -c ~/.config/hemos/foot.ini" }
-    if bin_exists("ghostty") { return "ghostty" }
     if bin_exists("alacritty") { return "alacritty" }
     "foot"
 }
@@ -188,10 +188,12 @@ pub fn write_session_configs(th: hemos.DesktopTheme) -> u8 needs { std.sys.Env, 
     let term = detect_terminal()
     let sway_cfg = hemos.generate_sway_config(th, term)
     let foot_cfg = hemos.generate_foot_config(th)
+    let ghostty_cfg = hemos.generate_ghostty_config(th)
 
     let p_theme = std.path.join(dir, "theme")
     let p_sway = std.path.join(dir, "sway.conf")
     let p_foot = std.path.join(dir, "foot.ini")
+    let p_ghostty = std.path.join(dir, "ghostty.conf")
     std.sys.write_text(p_theme, "$name\n") catch {
         std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_theme'"); return 1 }
     }
@@ -200,6 +202,9 @@ pub fn write_session_configs(th: hemos.DesktopTheme) -> u8 needs { std.sys.Env, 
     }
     std.sys.write_text(p_foot, foot_cfg) catch {
         std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_foot'"); return 1 }
+    }
+    std.sys.write_text(p_ghostty, ghostty_cfg) catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_ghostty'"); return 1 }
     }
 
     // Reload sway live if currently running under Sway
@@ -212,9 +217,38 @@ pub fn write_session_configs(th: hemos.DesktopTheme) -> u8 needs { std.sys.Env, 
         }
     }
 
-    write_stdout("✓ hemOS theme set to '$name'\n")
-    write_stdout("  sway config: $p_sway\n")
-    write_stdout("  foot config: $p_foot\n")
+    write_stdout("✓ hemOS theme set to '$name' (zero window chrome, keyboard-first)\n")
+    write_stdout("  sway config:    $p_sway\n")
+    write_stdout("  ghostty config: $p_ghostty\n")
+    write_stdout("  foot config:    $p_foot\n")
+    0
+}
+
+pub fn cmd_ai(sub: str) -> u8 needs { std.sys.Process, std.sys.Stdio } {
+    let mcp_candidates: Vec<str> = ["hemos", "lancet", "vein", "serum", "ekg", "aorta", "coagulate", "plasma"]
+    let found_mcp: Vec<str> = []
+    for m in mcp_candidates {
+        if bin_exists(m) { found_mcp.push(m.clone()) }
+    }
+    if sub == "mcp-config" || sub == "mcp" {
+        write_stdout(hemos.generate_mcp_hub_json(found_mcp.view_of()))
+        return 0
+    }
+    write_stdout("hemOS v${hemos.VERSION} — AI-Native Runtime & MCP Hub\n\n")
+    write_stdout("AI Coding Agents & Runtimes:\n")
+    let agents: Vec<str> = ["agy", "codex", "claude", "ollama", "gemini", "blood"]
+    for a in agents {
+        if bin_exists(a) {
+            write_stdout("  ✓ $a\n")
+        } else {
+            write_stdout("  - $a (not installed)\n")
+        }
+    }
+    write_stdout("\nInstalled Blood MCP Servers (${found_mcp.len()}/${mcp_candidates.len()}):\n")
+    for m in found_mcp {
+        write_stdout("  ✓ $m mcp\n")
+    }
+    write_stdout("\nTip: run `hemos ai mcp-config` to export ready-to-paste MCP JSON.\n")
     0
 }
 

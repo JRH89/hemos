@@ -19,6 +19,7 @@ priv fn help_text() -> str {
     out.push_str("  hemos theme [NAME|next]    Switch calm theme (obsidian|dusk|paper|nord) & sync configs\n")
     out.push_str("  hemos init-session         Generate zero-bloat ~/.config/hemos/ Wayland session configs\n")
     out.push_str("  hemos run [--cap C] -- CMD Run any Linux app inside a capability-scoped bwrap sandbox\n")
+    out.push_str("  hemos ai [status|mcp-config] Discover AI agents & export Blood MCP hub JSON\n")
     out.push_str("  hemos doctor               Check Linux desktop, Wayland, sandbox & ISO readiness\n")
     out.push_str("  hemos -c \"<CMD>; <CMD>\"    Run semicolon-separated microkernel shell commands\n")
     out.push_str("  hemos selftest             Run full 5-subsystem microkernel self-test\n")
@@ -123,6 +124,10 @@ priv fn run_cli() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sy
     }
     if first == "run" {
         return cmd_run(args.view_of())
+    }
+    if first == "ai" {
+        let sub = if args.len() > 1 { args[1].clone() } else { "status" }
+        return cmd_ai(sub)
     }
     if first == "doctor" {
         return cmd_doctor()

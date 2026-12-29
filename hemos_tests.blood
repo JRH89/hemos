@@ -119,9 +119,9 @@ test "tiling desktop isolates app capabilities, computes master-stack layout, an
     assert(d.windows.len() == 2)
     assert(mem_stats(k).used_pages == before_pages + 2)
 
-    // Desktop HTML generator produces valid standalone zero-bloat desktop
+    // Desktop HTML generator produces zero-chrome keyboard-first desktop (NO X close buttons!)
     let html = render_desktop_html(k, d)
-    assert(html.contains("hemOS Desktop") && html.contains("data-theme=\"obsidian\""))
+    assert(html.contains("hemOS") && html.contains("data-theme=\"obsidian\"") && !html.contains("win-close"))
 }
 
 test "linux desktop OS generates sway/foot configs, parses .desktop apps, telemetry, and bwrap sandboxes" {
@@ -130,6 +130,11 @@ test "linux desktop OS generates sway/foot configs, parses .desktop apps, teleme
     assert(sway.contains("status_command hemos bar") && sway.contains("#d9485f"))
     let foot = generate_foot_config(.Dusk)
     assert(foot.contains("background=0f0a0c"))
+    let ghostty = generate_ghostty_config(.Obsidian)
+    assert(ghostty.contains("window-decoration = false") && ghostty.contains("background = 0b0c0e"))
+    let servers: Vec<str> = ["hemos", "lancet"]
+    let mcp_json = generate_mcp_hub_json(servers.view_of())
+    assert(mcp_json.contains("\"hemos\"") && mcp_json.contains("\"lancet\""))
     assert(next_desktop_theme(.Obsidian) == .Dusk && next_desktop_theme(.Nord) == .Obsidian)
 
     // 2. .desktop entry parser & fuzzy matcher

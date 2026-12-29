@@ -1,8 +1,10 @@
-# hemOS v0.2.0 — Minimal Zero-Bloat Package Set (no Electron, no GNOME/KDE bloat)
+# hemOS v0.3.0 — Zero-Bloat Dev + AI-Native ArchISO Package Set
+# Minimal Linux + keyboard-first Wayland tiling + dev essentials + capability sandbox (0 Electron, 0 DE bloat)
 base
 linux
 linux-firmware
 networkmanager
+openssh
 pipewire
 pipewire-pulse
 wireplumber
@@ -14,6 +16,12 @@ ttf-jetbrains-mono
 mesa
 vulkan-intel
 vulkan-radeon
-git
-curl
 neovim
+tmux
+git
+ripgrep
+fd
+jq
+btop
+curl
+docker
