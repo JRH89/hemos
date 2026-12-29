@@ -29,10 +29,10 @@ echo "[2/4] Staging complete ArchISO profile (seeded from releng UEFI + BIOS boo
 rm -rf "$STAGE_DIR" "$WORK_DIR"
 cp -a "$RELENG" "$STAGE_DIR"
 
-# Overlay hemOS profiledef, package list, and airootfs files
+# Overlay hemOS profiledef, package list, and airootfs files (keep releng's clean pacman.conf)
 cp "$ISO_SRC/profiledef.sh" "$STAGE_DIR/profiledef.sh"
 cp "$ISO_SRC/packages.x86_64" "$STAGE_DIR/packages.x86_64"
-cp /etc/pacman.conf "$STAGE_DIR/pacman.conf"
+install -Dm644 "$STAGE_DIR/pacman.conf" "$STAGE_DIR/airootfs/etc/pacman.conf"
 
 mkdir -p "$STAGE_DIR/airootfs/usr/local/bin" "$STAGE_DIR/airootfs/usr/share/wayland-sessions"
 install -Dm755 "$HEMOS_BIN" "$STAGE_DIR/airootfs/usr/local/bin/hemos"
