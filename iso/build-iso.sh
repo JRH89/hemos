@@ -77,9 +77,16 @@ mkdir -p "$STAGE_DIR/airootfs/etc/systemd/system/multi-user.target.wants"
 ln -sf /usr/lib/systemd/system/NetworkManager.service "$STAGE_DIR/airootfs/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
 ln -sf /usr/lib/systemd/system/seatd.service "$STAGE_DIR/airootfs/etc/systemd/system/multi-user.target.wants/seatd.service"
 
-# Live user home + auto-start hemos-session on tty1
+# Live hostname = hemos (not archiso)
+echo "hemos" > "$STAGE_DIR/airootfs/etc/hostname"
+
+# Live user home + crisp minimal prompt + auto-start hemos-session on tty1
 mkdir -p "$STAGE_DIR/airootfs/home/hemos"
+cat > "$STAGE_DIR/airootfs/home/hemos/.bashrc" <<'EOF'
+export PS1='\[\e[1;31m\]hemOS\[\e[0m\] \[\e[90m\]\w\[\e[0m\] \[\e[31m\]$\[\e[0m\] '
+EOF
 cat > "$STAGE_DIR/airootfs/home/hemos/.bash_profile" <<'EOF'
+[ -f ~/.bashrc ] && . ~/.bashrc
 if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then
   exec /usr/local/bin/hemos-session
 fi
