@@ -1,0 +1,222 @@
+namespace hemos_cli
+
+// Pure-Blood interactive keyboard-first TUI launcher (`hemos launch`) & AI Hub (`hemos hub`).
+// Zero Electron, zero GTK, zero ncurses — pure ANSI + raw TTY input.
+
+priv struct LaunchItem {
+    label: str
+    detail: str
+    exec_cmd: str
+    kind: str
+}
+
+priv fn set_raw_tty(enable: bool) needs { std.sys.Process } {
+    let cmd = std.sys.command("sh")
+    cmd.args.push("-c")
+    if enable {
+        cmd.args.push("stty raw -echo < /dev/tty 2>/dev/null || true")
+    } else {
+        cmd.args.push("stty sane < /dev/tty 2>/dev/null || true")
+    }
+    let res: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    if res.is_none() { return }
+}
+
+priv fn collect_launch_items() -> Vec<LaunchItem> needs { std.sys.Env, std.sys.Fs } {
+    let items: Vec<LaunchItem> = [
+        LaunchItem { label: "AI Agent Hub (hemos hub)", detail: "MCP 8/8 · agy · codex · claude", exec_cmd: "hemos hub", kind: "AI" }
+        LaunchItem { label: "Theme: Next Palette", detail: "obsidian -> dusk -> paper -> nord", exec_cmd: "hemos theme next", kind: "OS" }
+        LaunchItem { label: "Sandboxed Chromium", detail: "bwrap: wayland + gpu + net + audio", exec_cmd: "hemos run --cap wayland --cap gpu --cap net --cap audio -- chromium", kind: "CAP" }
+        LaunchItem { label: "hemOS Microkernel Shell", detail: "capability-isolated pure-Blood kernel", exec_cmd: "hemos shell", kind: "OS" }
+    ]
+
+    let apps: Vec<hemos.DesktopApp> = []
+    scan_desktop_dir("/usr/share/applications", mut apps)
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.is_empty() {
+        scan_desktop_dir(std.path.join(home, ".local/share/applications"), mut apps)
+    }
+    for a in apps {
+        items.push(LaunchItem {
+            label: a.name.clone()
+            detail: a.exec.clone()
+            exec_cmd: a.exec.clone()
+            kind: "APP"
+        })
+    }
+    items
+}
+
+priv fn filter_items(all: [LaunchItem], query: str) -> Vec<u64> {
+    let idxs: Vec<u64> = []
+    let i: u64 = 0
+    while i < all.len() {
+        let s1 = hemos.fuzzy_score(query, all[i].label)
+        let s2 = hemos.fuzzy_score(query, all[i].detail)
+        if s1 > 0 || s2 > 0 {
+            idxs.push(i)
+        }
+        i += 1
+    }
+    idxs
+}
+
+priv fn render_launcher_frame(all: [LaunchItem], filtered: [u64], query: str, sel: u64) needs { std.sys.Stdio } {
+    let out = std.bytes.Bytes.with_capacity(2048)
+    out.push_str("\u{1b}[2J\u{1b}[H")
+    out.push_str("\u{1b}[1;31m  hemOS\u{1b}[0m \u{1b}[90m· keyboard-first launcher (↑/↓ move · Enter launch · Esc quit)\u{1b}[0m\r\n")
+    out.push_str("\u{1b}[90m  ────────────────────────────────────────────────────────────────\u{1b}[0m\r\n")
+    out.push_str("  \u{1b}[1;31m>\u{1b}[0m $query\u{1b}[7m \u{1b}[0m\r\n")
+    out.push_str("\u{1b}[90m  ────────────────────────────────────────────────────────────────\u{1b}[0m\r\n")
+    if filtered.is_empty() {
+        out.push_str("  \u{1b}[90m(no matching apps or actions)\u{1b}[0m\r\n")
+    } else {
+        let max_show: u64 = 12
+        let start: u64 = if sel >= max_show { sel - max_show + 1 } else { 0 }
+        let shown: u64 = 0
+        let i = start
+        while i < filtered.len() && shown < max_show {
+            let item = all[filtered[i]]
+            if i == sel {
+                out.push_str("  \u{1b}[1;41;97m [${item.kind}] ${item.label} \u{1b}[0m \u{1b}[90m${item.detail}\u{1b}[0m\r\n")
+            } else {
+                out.push_str("    \u{1b}[31m[${item.kind}]\u{1b}[0m ${item.label} \u{1b}[90m${item.detail}\u{1b}[0m\r\n")
+            }
+            i += 1
+            shown += 1
+        }
+        out.push_str("\r\n  \u{1b}[90m${filtered.len()} matches\u{1b}[0m\r\n")
+    }
+    write_stdout(out.to_str() ?? "")
+}
+
+/// Interactive raw-mode fuzzy launcher (`hemos launch`).
+pub fn cmd_launch_tui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let all = collect_launch_items()
+    let query = ""
+    let sel: u64 = 0
+    let chosen_cmd = ""
+
+    set_raw_tty(true)
+    let buf = std.bytes.Bytes.with_capacity(16)
+    while true {
+        let filtered = filter_items(all.view_of(), query)
+        if sel >= filtered.len() && !filtered.is_empty() { sel = filtered.len() - 1 }
+        render_launcher_frame(all.view_of(), filtered.view_of(), query, sel)
+
+        buf.clear()
+        let n_res = try std.sys.Stdio.read_in(mut buf)
+        let .Ok(n) = n_res else { break }
+        if n == 0 { break }
+        let bytes = buf.view_of()
+        let b0 = bytes[0]
+
+        // Esc or Ctrl+C
+        if b0 == 3 { break }
+        if b0 == 27 {
+            if n >= 3 && bytes[1] == 91 {
+                if bytes[2] == 65 && sel > 0 { sel -= 1 } // Up
+                else if bytes[2] == 66 && sel + 1 < filtered.len() { sel += 1 } // Down
+                continue
+            }
+            break
+        }
+        // Enter
+        if b0 == 13 || b0 == 10 {
+            if !filtered.is_empty() {
+                chosen_cmd = all[filtered[sel]].exec_cmd.clone()
+            }
+            break
+        }
+        // Ctrl+K / Ctrl+P (up), Ctrl+J / Ctrl+N (down)
+        if (b0 == 11 || b0 == 16) && sel > 0 { sel -= 1; continue }
+        if (b0 == 10 || b0 == 14) && sel + 1 < filtered.len() { sel += 1; continue }
+        // Backspace
+        if b0 == 127 || b0 == 8 {
+            if query.len() > 0 {
+                query = slice_str(query, 0, query.len() - 1)
+                sel = 0
+            }
+            continue
+        }
+        // Printable ASCII
+        if b0 >= 32 && b0 <= 126 {
+            let tmp = std.bytes.Bytes.with_capacity(1)
+            tmp.push_byte(b0)
+            query.push(tmp.to_str() ?? "")
+            sel = 0
+        }
+    }
+    set_raw_tty(false)
+    write_stdout("\u{1b}[2J\u{1b}[H")
+
+    if chosen_cmd.is_empty() { return 0 }
+    write_stdout("hemOS: launching `$chosen_cmd`...\n")
+    let sh = std.sys.command("sh")
+    sh.args.push("-c")
+    sh.args.push("nohup $chosen_cmd >/dev/null 2>&1 &")
+    let res: Option<std.sys.Output> = try std.sys.Process.run(sh)
+    if res.is_none() {
+        std.sys.Stdio.eprintln("hemos: failed to launch `$chosen_cmd`")
+        return 1
+    }
+    0
+}
+
+/// Interactive AI & Dev Hub TUI (`hemos hub` — press `t` theme, `m` export MCP, `r` refresh, `q` quit).
+pub fn cmd_hub(once: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if once {
+        let _ = cmd_status(false)
+        write_stdout("\n")
+        return cmd_ai("status")
+    }
+    set_raw_tty(true)
+    let buf = std.bytes.Bytes.with_capacity(8)
+    while true {
+        let m = read_live_metrics()
+        let load1 = read_load1()
+        let th = hemos.desktop_theme_name(current_theme())
+        let clock = read_clock()
+        let out = std.bytes.Bytes.with_capacity(2048)
+        out.push_str("\u{1b}[2J\u{1b}[H")
+        out.push_str("\u{1b}[1;31m  hemOS v${hemos.VERSION}\u{1b}[0m \u{1b}[90m· AI-Native & Dev Control Hub · $clock\u{1b}[0m\r\n")
+        out.push_str("\u{1b}[90m  ────────────────────────────────────────────────────────────────\u{1b}[0m\r\n")
+        out.push_str("  \u{1b}[1mHOST\u{1b}[0m    RAM ${m.mem_used_mb}/${m.mem_total_mb} MiB (${m.mem_pct}%) · LOAD $load1 · THEME \u{1b}[31m$th\u{1b}[0m\r\n")
+        out.push_str("  \u{1b}[1mAGENTS\u{1b}[0m  ")
+        let agents: Vec<str> = ["agy", "codex", "claude", "blood"]
+        for a in agents {
+            if bin_exists(a) { out.push_str("\u{1b}[32m✓ $a\u{1b}[0m  ") } else { out.push_str("\u{1b}[90m- $a\u{1b}[0m  ") }
+        }
+        out.push_str("\r\n  \u{1b}[1mMCP\u{1b}[0m     ")
+        let mcps: Vec<str> = ["hemos", "lancet", "vein", "serum", "ekg", "aorta", "coagulate", "plasma"]
+        let count: u64 = 0
+        for mc in mcps {
+            if bin_exists(mc) { count += 1 }
+        }
+        out.push_str("\u{1b}[36m$count/${mcps.len()} Blood DevTools MCP servers online\u{1b}[0m\r\n\r\n")
+        out.push_str("  \u{1b}[90mKEYS: [t] cycle theme · [m] write ~/.config/hemos/mcp.json · [r] refresh · [q] quit\u{1b}[0m\r\n")
+        write_stdout(out.to_str() ?? "")
+
+        buf.clear()
+        let n_res = try std.sys.Stdio.read_in(mut buf)
+        let .Ok(n) = n_res else { break }
+        if n == 0 { break }
+        let b0 = buf.view_of()[0]
+        if b0 == 113 || b0 == 27 || b0 == 3 { break } // q, Esc, Ctrl+C
+        if b0 == 116 { // t -> cycle theme live
+            let _ = cmd_theme("next")
+        } else if b0 == 109 { // m -> export MCP json to ~/.config/hemos/mcp.json
+            let found: Vec<str> = []
+            for mc in mcps {
+                if bin_exists(mc) { found.push(mc.clone()) }
+            }
+            let p = std.path.join(config_dir(), "mcp.json")
+            if (try std.sys.write_text(p, hemos.generate_mcp_hub_json(found.view_of()))).is_err() {
+                std.sys.Stdio.eprintln("hemos hub: failed to write mcp.json")
+            }
+        }
+    }
+    set_raw_tty(false)
+    write_stdout("\u{1b}[2J\u{1b}[H")
+    0
+}

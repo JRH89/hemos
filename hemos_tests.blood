@@ -128,6 +128,12 @@ test "linux desktop OS generates sway/foot configs, parses .desktop apps, teleme
     // 1. Unified sway + foot config generation
     let sway = generate_sway_config(.Obsidian, "foot")
     assert(sway.contains("status_command hemos bar") && sway.contains("#d9485f"))
+    let hypr = generate_hyprland_config(.Obsidian, "ghostty")
+    assert(hypr.contains("layout = dwindle") && hypr.contains("killactive"))
+    let tm = generate_tmux_config(.Obsidian)
+    assert(tm.contains("status-position top"))
+    let nv = generate_nvim_theme(.Obsidian)
+    assert(nv.contains("termguicolors"))
     let foot = generate_foot_config(.Dusk)
     assert(foot.contains("background=0f0a0c"))
     let ghostty = generate_ghostty_config(.Obsidian)

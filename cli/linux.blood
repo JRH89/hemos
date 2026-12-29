@@ -187,18 +187,27 @@ pub fn write_session_configs(th: hemos.DesktopTheme) -> u8 needs { std.sys.Env, 
     let name = hemos.desktop_theme_name(th)
     let term = detect_terminal()
     let sway_cfg = hemos.generate_sway_config(th, term)
+    let hypr_cfg = hemos.generate_hyprland_config(th, term)
     let foot_cfg = hemos.generate_foot_config(th)
     let ghostty_cfg = hemos.generate_ghostty_config(th)
+    let tmux_cfg = hemos.generate_tmux_config(th)
+    let nvim_cfg = hemos.generate_nvim_theme(th)
 
     let p_theme = std.path.join(dir, "theme")
     let p_sway = std.path.join(dir, "sway.conf")
+    let p_hypr = std.path.join(dir, "hyprland.conf")
     let p_foot = std.path.join(dir, "foot.ini")
     let p_ghostty = std.path.join(dir, "ghostty.conf")
+    let p_tmux = std.path.join(dir, "tmux.conf")
+    let p_nvim = std.path.join(dir, "nvim-theme.lua")
     std.sys.write_text(p_theme, "$name\n") catch {
         std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_theme'"); return 1 }
     }
     std.sys.write_text(p_sway, sway_cfg) catch {
         std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_sway'"); return 1 }
+    }
+    std.sys.write_text(p_hypr, hypr_cfg) catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_hypr'"); return 1 }
     }
     std.sys.write_text(p_foot, foot_cfg) catch {
         std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_foot'"); return 1 }
@@ -206,21 +215,33 @@ pub fn write_session_configs(th: hemos.DesktopTheme) -> u8 needs { std.sys.Env, 
     std.sys.write_text(p_ghostty, ghostty_cfg) catch {
         std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_ghostty'"); return 1 }
     }
-
-    // Reload sway live if currently running under Sway
-    if std.sys.Env.var("SWAYSOCK").is_some() {
-        let rc = std.sys.command("swaymsg")
-        rc.args.push("reload")
-        let rc_res: Option<std.sys.Output> = try std.sys.Process.run(rc)
-        if rc_res.is_none() {
-            std.sys.Stdio.eprintln("hemos: note: swaymsg reload skipped")
-        }
+    std.sys.write_text(p_tmux, tmux_cfg) catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_tmux'"); return 1 }
+    }
+    std.sys.write_text(p_nvim, nvim_cfg) catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_nvim'"); return 1 }
     }
 
-    write_stdout("✓ hemOS theme set to '$name' (zero window chrome, keyboard-first)\n")
-    write_stdout("  sway config:    $p_sway\n")
-    write_stdout("  ghostty config: $p_ghostty\n")
-    write_stdout("  foot config:    $p_foot\n")
+    // Reload Hyprland or Sway live if running
+    if std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE").is_some() && bin_exists("hyprctl") {
+        let hc = std.sys.command("hyprctl")
+        hc.args.push("reload")
+        let h_res: Option<std.sys.Output> = try std.sys.Process.run(hc)
+        if h_res.is_none() { std.sys.Stdio.eprintln("hemos: note: hyprctl reload skipped") }
+    }
+    if std.sys.Env.var("SWAYSOCK").is_some() && bin_exists("swaymsg") {
+        let rc = std.sys.command("swaymsg")
+        rc.args.push("reload")
+        let r_res: Option<std.sys.Output> = try std.sys.Process.run(rc)
+        if r_res.is_none() { std.sys.Stdio.eprintln("hemos: note: swaymsg reload skipped") }
+    }
+
+    write_stdout("✓ hemOS theme set to '$name' (Hyprland dwindle + Sway + Ghostty + Neovim + tmux)\n")
+    write_stdout("  hyprland: $p_hypr\n")
+    write_stdout("  sway:     $p_sway\n")
+    write_stdout("  ghostty:  $p_ghostty\n")
+    write_stdout("  tmux:     $p_tmux\n")
+    write_stdout("  neovim:   $p_nvim\n")
     0
 }
 
@@ -329,7 +350,7 @@ pub fn cmd_run(args: [str]) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.
 
 pub fn cmd_doctor() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     write_stdout("hemOS v${hemos.VERSION} — Linux Desktop Readiness Doctor\n\n")
-    let checks: Vec<str> = ["blood", "sway", "foot", "ghostty", "bwrap", "qemu-system-x86_64", "mkarchiso"]
+    let checks: Vec<str> = ["blood", "Hyprland", "sway", "ghostty", "foot", "nvim", "bwrap", "qemu-system-x86_64", "mkarchiso"]
     for bin in checks {
         if bin_exists(bin) {
             write_stdout("  ✓ $bin: installed\n")
