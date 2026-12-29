@@ -45,16 +45,16 @@ if [ "${1:-}" != "--disk-only" ]; then
   CD_FLAGS=(-cdrom "$ISO" -boot menu=on,order=dc)
 fi
 
-echo "Booting hemOS UEFI VM (4 vCPU, 4G RAM, KVM, 20G virtio SSD)..."
+echo "Booting hemOS UEFI VM (2 vCPU, 2G RAM, KVM, VirGL GPU, 20G virtio SSD)..."
 exec qemu-system-x86_64 \
   -machine q35 \
   "${KVM_FLAGS[@]}" \
-  -m 4096 -smp 4 \
+  -m 2048 -smp 2 \
   "${UEFI_FLAGS[@]}" \
   -drive "file=$DISK,format=qcow2,if=virtio" \
   "${CD_FLAGS[@]}" \
-  -vga std \
+  -device virtio-vga-gl \
+  -display sdl,gl=on \
   -device virtio-keyboard-pci \
   -device virtio-mouse-pci \
-  -nic user,model=virtio-net-pci \
-  -display gtk
+  -nic user,model=virtio-net-pci
