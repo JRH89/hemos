@@ -180,6 +180,13 @@ priv fn run_cli() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sy
     if first == "shell" || first == "boot" {
         return run_repl()
     }
+    // Direct microkernel shell passthrough: e.g. `hemos ls /sys`, `hemos ps`, `hemos cat /sys/mem`
+    if first == "ls" || first == "cat" || first == "ps" || first == "mem" || first == "caps" || first == "dmesg" || first == "uname" || first == "uptime" {
+        let k = hemos.boot_kernel()
+        let line = std.text.join(args, " ")
+        write_stdout(hemos.exec_shell_line(mut k, line))
+        return 0
+    }
     std.sys.Stdio.eprintln("hemos: error: unknown command '$first' (try `hemos --help`)")
     2
 }
