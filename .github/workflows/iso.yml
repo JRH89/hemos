@@ -1,0 +1,34 @@
+name: Build Bootable ISO
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-iso:
+    name: Build Bootable hemOS ArchISO (x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Blood & build native hemos binary
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh | sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          "$HOME/.blood/bin/blood" build hemos_cli.main -o hemos
+
+      - name: Build bootable hemOS ISO inside Arch Linux container
+        run: |
+          docker run --rm --privileged \
+            -v "$PWD:/work" -w /work \
+            archlinux:latest bash -euo pipefail -c '
+              pacman -Syu --noconfirm --needed archiso
+              HEMOS_BIN=/work/hemos HEMOS_ISO_OUT=/work/out /work/iso/build-iso.sh
+            '
+          ls -lh out/hemos-*.iso
+
+      - name: Upload bootable ISO artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: hemos-live-iso-x86_64
+          path: out/hemos-*.iso
+          retention-days: 14

@@ -1,16 +1,25 @@
-# hemOS v0.3.0 — Zero-Bloat Dev + AI-Native ArchISO Package Set
-# Minimal Linux + keyboard-first Wayland tiling + dev essentials + capability sandbox (0 Electron, 0 DE bloat)
+# hemOS — Live ISO & Installed Distro Package Set (Arch Linux + Hyprland/Sway + Pure Blood)
+# Zero Electron, zero GNOME/KDE bloat, real dev + AI-native toolchain + real disk installer
 base
 linux
 linux-firmware
+mkinitcpio-archiso
+syslinux
+arch-install-scripts
+parted
+dosfstools
+e2fsprogs
+sudo
 networkmanager
 openssh
 pipewire
 pipewire-pulse
 wireplumber
 seatd
+hyprland
 sway
 foot
+ghostty
 bubblewrap
 ttf-jetbrains-mono
 mesa

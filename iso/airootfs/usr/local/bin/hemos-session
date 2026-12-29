@@ -1,5 +1,22 @@
 #!/usr/bin/env sh
-# hemOS Wayland Desktop Session Launcher
+# hemOS Wayland Desktop Session Launcher (prefers Hyprland, falls back to Sway in software VMs)
 set -eu
+
+export XDG_CURRENT_DESKTOP=hemOS
+export XDG_SESSION_TYPE=wayland
+export MOZ_ENABLE_WAYLAND=1
+export QT_QPA_PLATFORM=wayland
+
+# Ensure ~/.config/hemos/{hyprland.conf,sway.conf,ghostty.conf,foot.ini,tmux.conf,nvim-theme.lua} exist
 hemos init-session >/dev/null 2>&1 || true
+
+# Software rendering fallback inside QEMU/VirtualBox VMs without 3D accel
+if [ ! -e /dev/dri/renderD128 ]; then
+  export WLR_RENDERER=pixman
+  export WLR_NO_HARDWARE_CURSORS=1
+fi
+
+if command -v Hyprland >/dev/null 2>&1 && [ -e /dev/dri/renderD128 ]; then
+  exec Hyprland -c "${HOME}/.config/hemos/hyprland.conf"
+fi
 exec sway -c "${HOME}/.config/hemos/sway.conf"

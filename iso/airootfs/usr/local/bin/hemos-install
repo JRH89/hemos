@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# hemOS — Real Bare-Metal & VM Disk Installer (GPT + systemd-boot + pacstrap + Pure-Blood hemOS)
+set -euo pipefail
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "hemos-install: must be run as root (use: sudo hemos-install)" >&2
+  exit 1
+fi
+
+echo "========================================================================"
+echo "  hemOS Installer — Zero-Bloat Arch + Hyprland/Sway + Pure Blood OS"
+echo "========================================================================"
+echo
+lsblk -d -p -o NAME,SIZE,MODEL,TRAN
+echo
+
+read -r -p "Target disk to WIPE and install to (e.g. /dev/vda or /dev/nvme0n1): " DISK
+if [ ! -b "$DISK" ]; then
+  echo "error: '$DISK' is not a valid block device" >&2
+  exit 1
+fi
+
+read -r -p "Hostname [hemos]: " HOSTNAME
+HOSTNAME="${HOSTNAME:-hemos}"
+
+read -r -p "Username [jrh]: " USERNAME
+USERNAME="${USERNAME:-jrh}"
+
+read -r -s -p "Password for $USERNAME (and root): " USERPASS
+echo
+if [ -z "$USERPASS" ]; then
+  echo "error: password cannot be empty" >&2
+  exit 1
+fi
+
+read -r -p "Timezone [America/Los_Angeles]: " TIMEZONE
+TIMEZONE="${TIMEZONE:-America/Los_Angeles}"
+
+echo
+echo "WARNING: ALL DATA ON $DISK WILL BE DESTROYED."
+read -r -p "Type YES to proceed: " CONFIRM
+if [ "$CONFIRM" != "YES" ]; then
+  echo "Aborted."
+  exit 1
+fi
+
+# Determine partition naming (/dev/nvme0n1p1 vs /dev/vda1)
+case "$DISK" in
+  *nvme*|*mmcblk*|*loop*) PART_PREFIX="${DISK}p" ;;
+  *)                      PART_PREFIX="${DISK}" ;;
+esac
+EFI_PART="${PART_PREFIX}1"
+ROOT_PART="${PART_PREFIX}2"
+
+echo "[1/7] Partitioning $DISK (GPT: 512M EFI + ext4 root)..."
+umount -R /mnt 2>/dev/null || true
+wipefs -af "$DISK"
+parted -s "$DISK" \
+  mklabel gpt \
+  mkpart ESP fat32 1MiB 513MiB \
+  set 1 esp on \
+  mkpart root ext4 513MiB 100%
+partprobe "$DISK"
+sleep 1
+
+echo "[2/7] Formatting $EFI_PART (FAT32) and $ROOT_PART (ext4)..."
+mkfs.fat -F32 -n HEMOS_EFI "$EFI_PART"
+mkfs.ext4 -F -L HEMOS_ROOT "$ROOT_PART"
+
+mount "$ROOT_PART" /mnt
+mkdir -p /mnt/boot
+mount "$EFI_PART" /mnt/boot
+
+echo "[3/7] Installing base Linux kernel + zero-bloat hemOS packages (pacstrap)..."
+pacstrap -K /mnt \
+  base linux linux-firmware sudo \
+  networkmanager openssh \
+  pipewire pipewire-pulse wireplumber \
+  seatd hyprland sway foot ghostty \
+  bubblewrap ttf-jetbrains-mono \
+  mesa vulkan-intel vulkan-radeon \
+  neovim tmux git ripgrep fd jq btop curl docker
+
+echo "[4/7] Generating fstab and system configuration..."
+genfstab -U /mnt >> /mnt/etc/fstab
+echo "$HOSTNAME" > /mnt/etc/hostname
+cat > /mnt/etc/hosts <<EOF
+127.0.0.1 localhost
+::1       localhost
+127.0.1.1 ${HOSTNAME}.localdomain ${HOSTNAME}
+EOF
+
+echo "[5/7] Installing Pure-Blood hemOS binary, session launcher, and Wayland desktop..."
+install -Dm755 /usr/local/bin/hemos /mnt/usr/local/bin/hemos
+install -Dm755 /usr/local/bin/hemos-session /mnt/usr/local/bin/hemos-session
+install -Dm644 /usr/share/wayland-sessions/hemos.desktop /mnt/usr/share/wayland-sessions/hemos.desktop
+
+echo "[6/7] Configuring user, timezone, services, and systemd-boot..."
+ROOT_UUID="$(blkid -s UUID -o value "$ROOT_PART")"
+
+arch-chroot /mnt /bin/bash -euo pipefail <<CHROOT_EOF
+ln -sf "/usr/share/zoneinfo/${TIMEZONE}" /etc/localtime
+hwclock --systohc
+sed -i 's/^#en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
+locale-gen
+echo "LANG=en_US.UTF-8" > /etc/locale.conf
+
+useradd -m -G wheel,seat,video,audio,docker -s /bin/bash "${USERNAME}"
+echo "root:${USERPASS}" | chpasswd
+echo "${USERNAME}:${USERPASS}" | chpasswd
+echo "%wheel ALL=(ALL:ALL) ALL" > /etc/sudoers.d/10-wheel
+chmod 440 /etc/sudoers.d/10-wheel
+
+systemctl enable NetworkManager seatd systemd-timesyncd
+
+# Auto-start hemOS on TTY1 login
+cat > "/home/${USERNAME}/.bash_profile" <<'PROFILE_EOF'
+if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then
+  exec /usr/local/bin/hemos-session
+fi
+PROFILE_EOF
+chown "${USERNAME}:${USERNAME}" "/home/${USERNAME}/.bash_profile"
+
+# Initialize ~/.config/hemos/ (hyprland.conf, sway.conf, ghostty.conf, tmux.conf, nvim-theme.lua)
+su - "${USERNAME}" -c "/usr/local/bin/hemos init-session" || true
+
+# Install UEFI systemd-boot
+bootctl install
+cat > /boot/loader/loader.conf <<'LOADER_EOF'
+default hemos.conf
+timeout 2
+console-mode max
+editor no
+LOADER_EOF
+
+cat > /boot/loader/entries/hemos.conf <<ENTRY_EOF
+title   hemOS (Linux + Pure Blood)
+linux   /vmlinuz-linux
+initrd  /initramfs-linux.img
+options root=UUID=${ROOT_UUID} rw quiet loglevel=3
+ENTRY_EOF
+CHROOT_EOF
+
+echo "[7/7] Finishing up..."
+umount -R /mnt
+echo
+echo "✓ hemOS installed cleanly to $DISK!"
+echo "  Remove the installation media and run: reboot"
