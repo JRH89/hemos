@@ -1,0 +1,132 @@
+namespace hemos_cli
+
+pub fn slice_str(s: str, start: u64, end_idx: u64) -> str {
+    let bytes = std.bytes.of_str(s)
+    let lo = if start > bytes.len() { bytes.len() } else { start }
+    let hi = if end_idx > bytes.len() { bytes.len() } else { end_idx }
+    if lo >= hi { return "" }
+    let out = std.bytes.Bytes.with_capacity(hi - lo)
+    let i = lo
+    while i < hi {
+        out.push_byte(bytes[i])
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+priv fn extract_id(cur: std.json.Cursor) -> str {
+    let opt_res = try cur.opt_field("id")
+    let .Ok(.Some(id_cur)) = opt_res else { return "null" }
+    if (try id_cur.as_i64()) is .Ok(n) {
+        let s = ""
+        std.text.push_i64(mut s, n)
+        return s
+    }
+    if (try id_cur.as_str()) is .Ok(sv) {
+        let b = std.bytes.Bytes.new()
+        std.json.push_str(mut b, sv)
+        return b.to_str() ?? "null"
+    }
+    "null"
+}
+
+priv fn rpc_ok(id_raw: str, result_json: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id_raw,\"result\":$result_json}\n"
+}
+
+priv fn rpc_err(id_raw: str, code: i64, message: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(128)
+    out.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    out.push_str(id_raw)
+    out.push_str(",\"error\":{\"code\":")
+    out.push_i64(code)
+    out.push_str(",\"message\":")
+    std.json.push_str(mut out, message)
+    out.push_str("}}\n")
+    out.to_str() ?? ""
+}
+
+priv fn mcp_tool_result(id_raw: str, text: str, is_error: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 128)
+    out.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    out.push_str(id_raw)
+    out.push_str(",\"result\":{\"content\":[{\"type\":\"text\",\"text\":")
+    std.json.push_str(mut out, text)
+    out.push_str("}],\"isError\":")
+    out.push_str(if is_error { "true" } else { "false" })
+    out.push_str("}}\n")
+    out.to_str() ?? ""
+}
+
+pub fn handle_mcp_request(mut k: hemos.Kernel, line: str) -> Option<str> {
+    let trimmed = line.trim()
+    if trimmed.is_empty() { return .None }
+    let raw = std.bytes.of_str(trimmed)
+    let cur = std.json.Cursor.new(raw.view_of())
+    let id_raw = extract_id(cur)
+
+    let .Ok(.Some(method)) = (try cur.opt_str("method")) else {
+        return .Some(rpc_err(id_raw, -32600, "missing method"))
+    }
+    if method == "notifications/initialized" || method == "notifications/cancelled" { return .None }
+    if method == "ping" { return .Some(rpc_ok(id_raw, "{}")) }
+    if method == "initialize" {
+        return .Some(rpc_ok(id_raw, "{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"hemos\",\"version\":\"${hemos.VERSION}\"}}"))
+    }
+    if method == "tools/list" {
+        let tools = "{\"tools\":[{\"name\":\"hemos_exec\",\"description\":\"Execute a hemOS kernel shell command (e.g. 'ps', 'mem', 'caps', 'spawn worker', 'cat /sys/procs').\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"}},\"required\":[\"command\"]}},{\"name\":\"hemos_selftest\",\"description\":\"Run the 5-subsystem hemOS kernel self-test (isolation, delegation, cascade revoke, IPC, page reclaim).\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}},{\"name\":\"hemos_vfs_read\",\"description\":\"Read a file or live structured JSON object from hemOS VFS (e.g. '/sys/procs', '/sys/mem', '/sys/caps', '/etc/os-release').\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}}]}"
+        return .Some(rpc_ok(id_raw, tools))
+    }
+    if method == "tools/call" {
+        let .Ok(.Some(params)) = (try cur.opt_field("params")) else {
+            return .Some(rpc_err(id_raw, -32602, "missing params"))
+        }
+        let name = params.str_or("name", "") ?? ""
+        let args = (try params.opt_field("arguments")).ok() ?? .None
+        if name == "hemos_selftest" {
+            let out = hemos.run_kernel_selftest(mut k)
+            return .Some(mcp_tool_result(id_raw, out, !out.contains("ALL 5")))
+        }
+        if name == "hemos_exec" {
+            let cmd = match args { .Some(a) => a.str_or("command", "") ?? "", .None => "" }
+            if cmd.is_empty() { return .Some(mcp_tool_result(id_raw, "missing 'command' argument", true)) }
+            let out = hemos.exec_shell_line(mut k, cmd)
+            return .Some(mcp_tool_result(id_raw, out, false))
+        }
+        if name == "hemos_vfs_read" {
+            let path = match args { .Some(a) => a.str_or("path", "") ?? "", .None => "" }
+            let text = hemos.vfs_read(k, 1, path) catch {
+                hemos.KernelError { code, message } => return .Some(mcp_tool_result(id_raw, "error [$code]: $message", true))
+            }
+            return .Some(mcp_tool_result(id_raw, text, false))
+        }
+        return .Some(rpc_err(id_raw, -32601, "unknown tool: $name"))
+    }
+    .Some(rpc_err(id_raw, -32601, "method not found: $method"))
+}
+
+pub fn run_mcp_server() -> u8 needs { std.sys.Stdio } {
+    let k = hemos.boot_kernel()
+    let chunk = std.bytes.Bytes.with_capacity(4096)
+    let buf = ""
+    while true {
+        chunk.clear()
+        let n_res = try std.sys.Stdio.read_in(mut chunk)
+        let .Ok(n) = n_res else { return 0 }
+        if n == 0 { break }
+        buf.push(chunk.to_str() ?? "")
+        while true {
+            let nl = buf.find("\n") ?? buf.len()
+            if nl >= buf.len() { break }
+            let line = slice_str(buf, 0, nl)
+            buf = slice_str(buf, nl + 1, buf.len())
+            if handle_mcp_request(mut k, line) is .Some(resp) {
+                let raw = std.bytes.of_str(resp)
+                if (try std.sys.Stdio.write_out(raw.view_of())).is_err() {
+                    return 0
+                }
+            }
+        }
+    }
+    0
+}

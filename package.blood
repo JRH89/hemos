@@ -1,0 +1,5 @@
+Package {
+    name: "hemos"
+    version: "0.1.0"
+    caps: []
+}

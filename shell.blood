@@ -1,0 +1,246 @@
+namespace hemos
+
+/// Splits a shell command line into whitespace-separated tokens (respects double quotes).
+priv fn split_tokens(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let cur = std.bytes.Bytes.with_capacity(64)
+    let bytes = std.bytes.of_str(line)
+    let in_quotes = false
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if b == 34 {
+            in_quotes = !in_quotes
+        } else if !in_quotes && (b == 32 || b == 9) {
+            if !cur.is_empty() {
+                out.push(cur.to_str() ?? "")
+                cur.clear()
+            }
+        } else {
+            cur.push_byte(b)
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur.to_str() ?? "")
+    }
+    out
+}
+
+priv fn shell_help() -> str {
+    let out = std.bytes.Bytes.with_capacity(1024)
+    out.push_str("hemOS v$VERSION — Coherent Capability Microkernel Shell\n\n")
+    out.push_str("  uname                        Kernel identity & architecture\n")
+    out.push_str("  mem                          Physical 4 KiB page frame allocator stats\n")
+    out.push_str("  ps                           Process table (PID, PPID, state, pages, ticks)\n")
+    out.push_str("  caps [PID]                   Active capability tokens (no ambient root!)\n")
+    out.push_str("  spawn <NAME>                 Spawn isolated task with 0 ambient capabilities\n")
+    out.push_str("  kill <PID>                   Kill task, reclaim pages & revoke all caps\n")
+    out.push_str("  grant <PID> <CAP> <SCOPE>    Delegate a scoped capability token\n")
+    out.push_str("  revoke <CAP_ID>              Revoke capability + cascade to delegated children\n")
+    out.push_str("  ipc send <PID> <TOPIC> <MSG> Send typed IPC message\n")
+    out.push_str("  ipc recv [PID]               Receive next queued IPC message\n")
+    out.push_str("  ls [DIR]                     List unified VFS (/, /sys, /etc, /home, /tmp)\n")
+    out.push_str("  cat <PATH>                   Read file or live structured /sys/* JSON object\n")
+    out.push_str("  write <PATH> <TEXT>          Write file to VFS\n")
+    out.push_str("  tick [N]                     Advance round-robin scheduler by N ticks\n")
+    out.push_str("  dmesg                        Print kernel ring buffer log\n")
+    out.push_str("  selftest                     Run live capability, IPC & page-reclaim self-test\n")
+    out.push_str("  halt                         Shut down hemOS cleanly\n")
+    out.to_str() ?? ""
+}
+
+/// Runs an automated kernel self-test verifying isolation, delegation, cascade revocation, IPC, and page reclamation.
+pub fn run_kernel_selftest(mut k: Kernel) -> str {
+    let out = std.bytes.Bytes.with_capacity(1024)
+    out.push_str("hemOS v$VERSION kernel self-test:\n")
+    let before = mem_stats(k)
+
+    // 1. Spawn unprivileged worker
+    let wpid = spawn_task(mut k, 1, "sandbox-worker", 5) catch {
+        KernelError { code, message } => return "FAIL spawn [$code]: $message\n"
+    }
+    out.push_str("  [1/5] ✓ spawned isolated task 'sandbox-worker' (pid $wpid, 0 ambient caps)\n")
+
+    // 2. Verify worker is denied /etc/os-release before grant
+    if (try vfs_read(k, wpid, "/etc/os-release")).is_ok() {
+        return "FAIL: unprivileged worker unexpectedly read /etc/os-release\n"
+    }
+    out.push_str("  [2/5] ✓ EPERM enforced: pid $wpid denied fs.read(/etc/os-release)\n")
+
+    // 3. Delegate scoped capability & verify access + cascade revoke
+    let cid = grant_cap(mut k, 1, wpid, .FsRead, "/etc") catch {
+        KernelError { code, message } => return "FAIL grant [$code]: $message\n"
+    }
+    if (try vfs_read(k, wpid, "/etc/os-release")).is_err() {
+        return "FAIL: worker could not read /etc/os-release after grant\n"
+    }
+    let rev = revoke_cap(mut k, 1, cid) catch {
+        KernelError { code, message } => return "FAIL revoke [$code]: $message\n"
+    }
+    if (try vfs_read(k, wpid, "/etc/os-release")).is_ok() {
+        return "FAIL: worker still had access after revoke\n"
+    }
+    out.push_str("  [3/5] ✓ delegated cap #$cid fs.read(/etc), verified read, revoked ($rev token)\n")
+
+    // 4. Typed IPC send + recv
+    let mid = ipc_send(mut k, 1, 2, "health.ping", "{\"ok\":true}") catch {
+        KernelError { code, message } => return "FAIL ipc_send [$code]: $message\n"
+    }
+    let got = ipc_recv(mut k, 2) catch {
+        KernelError { code, message } => return "FAIL ipc_recv [$code]: $message\n"
+    }
+    if got.is_none() { return "FAIL: ipc_recv returned None\n" }
+    out.push_str("  [4/5] ✓ typed IPC #$mid delivered pid 1 -> pid 2 (vfsd)\n")
+
+    // 5. Kill worker & confirm exact physical page reclamation
+    let _ = scheduler_tick(mut k, 3)
+    let reclaimed = kill_task(mut k, 1, wpid) catch {
+        KernelError { code, message } => return "FAIL kill [$code]: $message\n"
+    }
+    let after = mem_stats(k)
+    if after.used_pages != before.used_pages {
+        return "FAIL: page leak detected (before=${before.used_pages}, after=${after.used_pages})\n"
+    }
+    out.push_str("  [5/5] ✓ killed pid $wpid, reclaimed $reclaimed page(s) (0 leaked frames)\n")
+    out.push_str("ALL 5 KERNEL SUBSYSTEM CHECKS PASSED.\n")
+    out.to_str() ?? ""
+}
+
+/// Executes a single shell command against `k` as PID 1 (`init`) and returns formatted output.
+pub fn exec_shell_line(mut k: Kernel, raw_line: str) -> str {
+    let line = raw_line.trim()
+    if line.is_empty() || line.starts_with("#") { return "" }
+    let toks = split_tokens(line)
+    if toks.is_empty() { return "" }
+    let cmd = to_lower_ascii(toks[0])
+
+    if cmd == "help" || cmd == "?" { return shell_help() }
+    if cmd == "uname" { return "hemOS $VERSION x86_64-blood capability-microkernel\n" }
+    if cmd == "uptime" { return "uptime: ${k.uptime_ticks} ticks (active pid ${k.current_pid})\n" }
+    if cmd == "halt" || cmd == "exit" || cmd == "quit" || cmd == "poweroff" {
+        k.halted = true
+        log_kmsg(mut k, "acpi: hemOS halted cleanly")
+        return "hemOS halted.\n"
+    }
+    if cmd == "selftest" { return run_kernel_selftest(mut k) }
+
+    if cmd == "mem" {
+        let ms = mem_stats(k)
+        return "Physical Memory: ${ms.used_kb}/${ms.total_kb} KiB used (${ms.used_pages}/${ms.total_pages} frames @ 4 KiB, ${ms.free_pages} free)\n"
+    }
+    if cmd == "ps" {
+        let out = std.bytes.Bytes.with_capacity(512)
+        out.push_str("  PID  PPID  STATE    PAGES  TICKS  NAME\n")
+        for t in k.tasks {
+            out.push_str("  ${t.pid}    ${t.parent_pid}     ${task_state_name(t.state)}   ${t.owned_pages.len()}      ${t.ticks}      ${t.name}\n")
+        }
+        return out.to_str() ?? ""
+    }
+    if cmd == "caps" {
+        let filter_pid: u64 = if toks.len() > 1 { std.num.parse_u64(toks[1]) ?? 0 } else { 0 }
+        let out = std.bytes.Bytes.with_capacity(512)
+        out.push_str("  ID   PID   CAPABILITY   SCOPE\n")
+        for c in k.caps {
+            if c.revoked { continue }
+            if filter_pid != 0 && c.owner_pid != filter_pid { continue }
+            out.push_str("  #${c.id}   ${c.owner_pid}     ${cap_name(c.kind)}   ${c.scope}\n")
+        }
+        return out.to_str() ?? ""
+    }
+    if cmd == "dmesg" {
+        let out = std.bytes.Bytes.with_capacity(512)
+        for m in k.dmesg {
+            out.push_str("$m\n")
+        }
+        return out.to_str() ?? ""
+    }
+    if cmd == "tick" {
+        let n: u64 = if toks.len() > 1 { std.num.parse_u64(toks[1]) ?? 1 } else { 1 }
+        let ran = scheduler_tick(mut k, n)
+        return "scheduled $ran tick(s) (uptime=${k.uptime_ticks}, active pid=${k.current_pid})\n"
+    }
+    if cmd == "ls" {
+        let dir = if toks.len() > 1 { toks[1].clone() } else { "/" }
+        let entries = vfs_list(k, 1, dir) catch {
+            KernelError { code, message } => return "error [$code]: $message\n"
+        }
+        return "${std.text.join(entries, "  ")}\n"
+    }
+    if cmd == "cat" {
+        if toks.len() < 2 { return "usage: cat <PATH>\n" }
+        let text = vfs_read(k, 1, toks[1]) catch {
+            KernelError { code, message } => return "error [$code]: $message\n"
+        }
+        return text
+    }
+    if cmd == "write" {
+        if toks.len() < 3 { return "usage: write <PATH> <TEXT>\n" }
+        let rest: Vec<str> = []
+        let i: u64 = 2
+        while i < toks.len() {
+            rest.push(toks[i].clone())
+            i += 1
+        }
+        vfs_write(mut k, 1, toks[1], "${std.text.join(rest, " ")}\n") catch {
+            KernelError { code, message } => return "error [$code]: $message\n"
+        }
+        return "ok: wrote ${toks[1]}\n"
+    }
+    if cmd == "spawn" {
+        if toks.len() < 2 { return "usage: spawn <NAME>\n" }
+        let pid = spawn_task(mut k, 1, toks[1], 10) catch {
+            KernelError { code, message } => return "error [$code]: $message\n"
+        }
+        return "spawned '${toks[1]}' (pid $pid, 0 ambient caps)\n"
+    }
+    if cmd == "kill" {
+        if toks.len() < 2 { return "usage: kill <PID>\n" }
+        let pid = std.num.parse_u64(toks[1]) ?? 0
+        let reclaimed = kill_task(mut k, 1, pid) catch {
+            KernelError { code, message } => return "error [$code]: $message\n"
+        }
+        return "killed pid $pid (reclaimed $reclaimed page(s))\n"
+    }
+    if cmd == "grant" {
+        if toks.len() < 4 { return "usage: grant <PID> <CAP> <SCOPE>\n" }
+        let pid = std.num.parse_u64(toks[1]) ?? 0
+        let cap = parse_cap(toks[2]) catch {
+            KernelError { code, message } => return "error [$code]: $message\n"
+        }
+        let cid = grant_cap(mut k, 1, pid, cap, toks[3]) catch {
+            KernelError { code, message } => return "error [$code]: $message\n"
+        }
+        return "granted cap #$cid (${cap_name(cap)}:${toks[3]}) -> pid $pid\n"
+    }
+    if cmd == "revoke" {
+        if toks.len() < 2 { return "usage: revoke <CAP_ID>\n" }
+        let cid = std.num.parse_u64(toks[1]) ?? 0
+        let n = revoke_cap(mut k, 1, cid) catch {
+            KernelError { code, message } => return "error [$code]: $message\n"
+        }
+        return "revoked cap #$cid ($n token(s) invalidated)\n"
+    }
+    if cmd == "ipc" {
+        if toks.len() < 2 { return "usage: ipc send <PID> <TOPIC> <JSON> | ipc recv [PID]\n" }
+        let sub = to_lower_ascii(toks[1])
+        if sub == "send" && toks.len() >= 5 {
+            let pid = std.num.parse_u64(toks[2]) ?? 0
+            let mid = ipc_send(mut k, 1, pid, toks[3], toks[4]) catch {
+                KernelError { code, message } => return "error [$code]: $message\n"
+            }
+            return "sent IPC #$mid -> pid $pid [${toks[3]}]\n"
+        }
+        if sub == "recv" {
+            let pid = if toks.len() > 2 { std.num.parse_u64(toks[2]) ?? 1 } else { 1 }
+            let msg = ipc_recv(mut k, pid) catch {
+                KernelError { code, message } => return "error [$code]: $message\n"
+            }
+            match msg {
+                .Some(m) => return "IPC #${m.id} from pid ${m.from_pid} [${m.topic}]: ${m.payload_json}\n"
+                .None => return "(no queued messages for pid $pid)\n"
+            }
+        }
+        return "usage: ipc send <PID> <TOPIC> <JSON> | ipc recv [PID]\n"
+    }
+
+    "hemOS: unknown command '$cmd' (try `help`)\n"
+}

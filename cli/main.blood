@@ -1,0 +1,154 @@
+namespace hemos_cli
+
+priv fn write_stdout(s: str) needs { std.sys.Stdio } {
+    let raw = std.bytes.of_str(s)
+    if (try std.sys.Stdio.write_out(raw.view_of())).is_err() {
+        std.sys.Stdio.eprintln("hemos: failed to write stdout")
+    }
+}
+
+priv fn help_text() -> str {
+    let out = std.bytes.Bytes.with_capacity(1024)
+    out.push_str("hemOS v${hemos.VERSION} — Coherent Capability Microkernel OS written in Pure Blood\n\n")
+    out.push_str("USAGE:\n")
+    out.push_str("  hemos                      Boot hemOS and enter interactive kernel shell\n")
+    out.push_str("  hemos -c \"<CMD>; <CMD>\"    Boot hemOS, execute semicolon-separated commands, exit\n")
+    out.push_str("  hemos selftest             Boot hemOS and run full 5-subsystem kernel self-test\n")
+    out.push_str("  hemos desktop [-o FILE]    Emit sleek zero-bloat interactive hemOS Desktop (--theme obsidian|dusk|paper|nord)\n")
+    out.push_str("  hemos mcp                  Start JSON-RPC 2.0 MCP stdio server (live kernel session)\n\n")
+    out.push_str("OPTIONS:\n")
+    out.push_str("  -c, --cmd <COMMANDS>       Execute one or more shell commands non-interactively\n")
+    out.push_str("  -h, --help                 Show this help\n")
+    out.push_str("  -V, --version              Show version\n")
+    out.to_str() ?? ""
+}
+
+priv fn print_boot_banner(k: hemos.Kernel) needs { std.sys.Stdio } {
+    let ms = hemos.mem_stats(k)
+    write_stdout("========================================================================\n")
+    write_stdout("  hemOS v${hemos.VERSION} — Coherent Capability Microkernel (Pure Blood)\n")
+    write_stdout("  Memory: ${ms.total_kb} KiB (${ms.total_pages} x 4 KiB frames) | Ambient Root: NONE\n")
+    write_stdout("  Type `help` for commands, `selftest` to verify subsystems, `halt` to exit.\n")
+    write_stdout("========================================================================\n")
+}
+
+priv fn run_script(mut k: hemos.Kernel, script: str) needs { std.sys.Stdio } {
+    let cmds = script.split(";")
+    for raw in cmds {
+        if k.halted { break }
+        let out = hemos.exec_shell_line(mut k, raw)
+        if !out.is_empty() {
+            write_stdout(out)
+        }
+    }
+}
+
+priv fn run_repl() -> u8 needs { std.sys.Stdio } {
+    let k = hemos.boot_kernel()
+    print_boot_banner(k)
+    let chunk = std.bytes.Bytes.with_capacity(1024)
+    let buf = ""
+    while !k.halted {
+        write_stdout("hemOS> ")
+        while true {
+            let nl = buf.find("\n") ?? buf.len()
+            if nl < buf.len() {
+                let line = slice_str(buf, 0, nl)
+                buf = slice_str(buf, nl + 1, buf.len())
+                let out = hemos.exec_shell_line(mut k, line)
+                if !out.is_empty() { write_stdout(out) }
+                break
+            }
+            chunk.clear()
+            let n_res = try std.sys.Stdio.read_in(mut chunk)
+            let .Ok(n) = n_res else { return 0 }
+            if n == 0 {
+                if !buf.trim().is_empty() {
+                    let out = hemos.exec_shell_line(mut k, buf)
+                    if !out.is_empty() { write_stdout(out) }
+                }
+                write_stdout("\n")
+                return 0
+            }
+            buf.push(chunk.to_str() ?? "")
+        }
+    }
+    0
+}
+
+priv fn run_cli() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() == 0 {
+        return run_repl()
+    }
+    let first = args[0]
+    if first == "-h" || first == "--help" || first == "help" {
+        write_stdout(help_text())
+        return 0
+    }
+    if first == "-V" || first == "--version" || first == "version" {
+        write_stdout("hemOS ${hemos.VERSION}\n")
+        return 0
+    }
+    if first == "selftest" {
+        let k = hemos.boot_kernel()
+        let out = hemos.run_kernel_selftest(mut k)
+        write_stdout(out)
+        return if out.contains("ALL 5 KERNEL SUBSYSTEM CHECKS PASSED.") { 0 } else { 1 }
+    }
+    if first == "desktop" || first == "wm" {
+        let theme = hemos.DesktopTheme.Obsidian
+        let out_path = "hemos-desktop.html"
+        let i: u64 = 1
+        while i < args.len() {
+            let a = args[i]
+            if a == "--theme" && i + 1 < args.len() {
+                i += 1
+                theme = hemos.parse_desktop_theme(args[i]) catch {
+                    hemos.KernelError { message, .. } => {
+                        std.sys.Stdio.eprintln("hemos: error: $message")
+                        return 2
+                    }
+                }
+            } else if (a == "-o" || a == "--out") && i + 1 < args.len() {
+                i += 1
+                out_path = args[i].clone()
+            }
+            i += 1
+        }
+        let k = hemos.boot_kernel()
+        let d = hemos.init_desktop(mut k, theme)
+        let html = hemos.render_desktop_html(k, d)
+        std.sys.write_text(out_path, html) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("hemos: failed to write '$out_path'")
+                return 1
+            }
+        }
+        write_stdout("✓ wrote sleek hemOS Desktop (${hemos.desktop_theme_name(theme)}) -> $out_path (${html.len()} bytes)\n")
+        return 0
+    }
+    if first == "mcp" {
+        return run_mcp_server()
+    }
+    if first == "-c" || first == "--cmd" {
+        if args.len() < 2 {
+            std.sys.Stdio.eprintln("hemos: error: $first requires a command string")
+            return 2
+        }
+        let k = hemos.boot_kernel()
+        run_script(mut k, args[1])
+        return 0
+    }
+    if first == "shell" || first == "boot" {
+        return run_repl()
+    }
+    std.sys.Stdio.eprintln("hemos: error: unknown command '$first' (try `hemos --help`)")
+    2
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run_cli()
+    }
+}

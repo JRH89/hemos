@@ -1,0 +1,171 @@
+# hemOS
+
+**Coherent Capability Microkernel OS in Pure [Blood](https://github.com/anomalyco/blood)** — zero ambient root, 4 KiB physical page frame allocator with deterministic zero-leak PID reclamation, Plan-9 `/sys/*` structured JSON VFS, capability-gated typed IPC, dual-target pure Blood `caps: []` microkernel + bare-metal `x86-64` QEMU boot, interactive shell, and JSON-RPC 2.0 MCP server in a `479 KB` native binary with zero external dependencies.
+
+[![CI](https://github.com/JRH89/hemos/actions/workflows/ci.yml/badge.svg)](https://github.com/JRH89/hemos/actions/workflows/ci.yml)
+[![Release](https://github.com/JRH89/hemos/actions/workflows/release.yml/badge.svg)](https://github.com/JRH89/hemos/actions/workflows/release.yml)
+[![Pure Blood caps: []](https://img.shields.io/badge/Blood-caps%3A%20%5B%5D%20core-e11d48.svg)](package.blood)
+[![Bare-Metal QEMU](https://img.shields.io/badge/bare--metal-x86--64%20QEMU-22d3ee.svg)](boot/Makefile)
+[![License: MIT](https://img.shields.io/badge/license-MIT-dc2626.svg)](LICENSE)
+
+🌐 **Live Interactive Site & Kernel Shell Simulator:** https://jrh89.github.io/hemos/ · 🖥️ **Live Tiling Desktop Compositor:** https://jrh89.github.io/hemos/desktop.html
+
+## Demo
+
+<div align="center">
+  <img src="docs/assets/hemos-preview.gif" alt="hemOS v0.1.0 Demo" width="840">
+  <br>
+  <sub>Full 1080p launch video with audio: <a href="docs/assets/hemos-demo.mp4"><code>docs/assets/hemos-demo.mp4</code></a> · Interactive Live Kernel Shell: <a href="https://jrh89.github.io/hemos/">jrh89.github.io/hemos</a> · Live Tiling Desktop: <a href="https://jrh89.github.io/hemos/desktop.html">jrh89.github.io/hemos/desktop.html</a></sub>
+</div>
+
+## Why hemOS?
+
+- **Zero Ambient Root:** No UID 0, no setuid, no `sudo`. Every spawned task starts with **0 ambient capabilities**. Syscalls require an explicit, scoped, unforgeable token (`fs.read(/etc)`, `ipc.send(*)`, etc.), and `revoke <CAP_ID>` immediately cascade-revokes all delegated children.
+- **4 KiB Physical Frame Allocator with Zero-Leak PID Reclamation:** A deterministic `256 × 4 KiB` (`1024 KiB`) page frame bitmap tracks every physical frame by owner PID. Killing a task deterministically reclaims all owned pages (`0 leaked frames`) and revokes its capability tokens.
+- **Plan-9 `/sys/*` Structured JSON VFS:** No brittle `/proc` text scraping. Reading `/sys/procs`, `/sys/mem`, `/sys/caps`, `/sys/kernel`, `/sys/uptime`, or `/sys/ipc` returns live, capability-checked JSON objects from a read-only kernel namespace.
+- **Typed Capability-Gated IPC:** Processes communicate exclusively through topic-tagged IPC messages (`ipc send <PID> <TOPIC> <MSG>` / `ipc recv [PID]`) guarded by `ipc.send` and `ipc.recv` capabilities — zero shared mutable state.
+- **Dual-Target Pure Blood `caps: []` + Real Bare-Metal x86-64 QEMU Boot:** The root Blood microkernel (`kernel.blood`, `vfs.blood`, `shell.blood`, `types.blood`) requires `caps: []` (zero host ambient capabilities), while `boot/` compiles a freestanding Multiboot1 ELF (`build/hemos.elf`) that boots directly under `qemu-system-x86_64` over COM1 serial and VGA.
+
+## Quick Install
+
+### Standalone CLI via `bloodbank`
+
+```sh
+bloodbank install hemos
+```
+
+### Prebuilt Binary (`install.sh` — Linux x86_64 / Linux arm64 / macOS arm64)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/JRH89/hemos/main/install.sh | sh
+```
+
+### Pure Blood Library Dependency (`caps: []`)
+
+```sh
+blood pkg add github:JRH89/hemos@v0.1.0
+```
+
+### Build from Source
+
+```sh
+git clone https://github.com/JRH89/hemos.git
+cd hemos
+blood test && blood check && blood lint && blood build cli -o hemos
+```
+
+## Quickstart
+
+### 1. Interactive Kernel Shell
+
+```sh
+hemos
+```
+
+### 2. Non-Interactive Scripted Commands (`-c`)
+
+```sh
+hemos -c "ps; mem; ls /sys; cat /sys/procs; cat /sys/mem"
+hemos -c "spawn sandbox-worker; grant 4 fs.read /etc; caps 4; revoke 19; kill 4"
+```
+
+### 3. 5-Subsystem Kernel Self-Test
+
+```sh
+hemos selftest
+```
+
+```text
+hemOS v0.1.0 kernel self-test:
+  [1/5] ✓ spawned isolated task 'sandbox-worker' (pid 4, 0 ambient caps)
+  [2/5] ✓ EPERM enforced: pid 4 denied fs.read(/etc/os-release)
+  [3/5] ✓ delegated cap #19 fs.read(/etc), verified read, revoked (1 token)
+  [4/5] ✓ typed IPC #1 delivered pid 1 -> pid 2 (vfsd)
+  [5/5] ✓ killed pid 4, reclaimed 1 page(s) (0 leaked frames)
+ALL 5 KERNEL SUBSYSTEM CHECKS PASSED.
+```
+
+### 4. Interactive Tiling Desktop Compositor (`hemos desktop`)
+
+Generate a sleek, zero-bloat, full-screen interactive tiling desktop HTML compositor directly from pure Blood (`obsidian`, `dusk`, `paper`, or `nord` themes):
+
+```sh
+hemos desktop --theme obsidian -o docs/desktop.html
+# Also supports: --theme dusk | --theme paper | --theme nord
+```
+
+Live demo: https://jrh89.github.io/hemos/desktop.html
+
+### 5. Bare-Metal x86-64 QEMU Boot
+
+```sh
+make -C boot qemu
+```
+
+```text
+========================================================================
+  hemOS v0.1.0 — Bare-Metal x86-64/x86 Capability Microkernel
+========================================================================
+[boot] multiboot1 magic verified: OK (0x2BADB002)
+[mm]   initialized 256 x 4 KiB physical page frames (1024 KiB)
+[cap]  delegated cap #1 -> #2, cascade-revoked 2 tokens (0 ambient root)
+[mm]   allocated frames #2, #3 -> reclaimed 2 frames (leaked=0)
+[ok]   hemOS BARE-METAL BOOT & MICROKERNEL SELFTEST PASSED.
+[acpi] powering off QEMU cleanly...
+```
+
+### 6. Built-in MCP Server (`hemos mcp`)
+
+Add `hemos` to your MCP client (Claude Code, Cursor, Antigravity, etc.):
+
+```json
+{
+  "mcpServers": {
+    "hemos": {
+      "command": "hemos",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+| MCP Tool | Description |
+|---|---|
+| `hemos_exec` | Execute a hemOS kernel shell command (`ps`, `mem`, `caps`, `spawn worker`, `grant ...`, `cat /sys/procs`). |
+| `hemos_selftest` | Run the 5-subsystem hemOS kernel self-test (isolation, delegation, cascade revoke, IPC, page reclaim). |
+| `hemos_vfs_read` | Read a file or live structured JSON object from hemOS VFS (`/sys/procs`, `/sys/mem`, `/sys/caps`, `/etc/os-release`). |
+
+## Architecture
+
+| Path | Purpose |
+|---|---|
+| `package.blood` | Pure root microkernel manifest (`caps: []`, zero host capabilities) |
+| `workspace.blood` | Workspace linking root microkernel library + `cli/` binary |
+| `types.blood` | Kernel types (`Kernel`, `Task`, `Capability`, `IpcMessage`, `KernelError`) |
+| `kernel.blood` | 4 KiB physical page frame allocator, capability table with cascade revoke, round-robin scheduler, typed IPC |
+| `vfs.blood` | Unified Plan-9 `/sys/*` JSON VFS & mutable `/etc`, `/home`, `/tmp` store |
+| `shell.blood` | Interactive kernel shell parser, command dispatcher & 5-subsystem `run_kernel_selftest()` |
+| `desktop.blood` | Zero-bloat interactive tiling desktop compositor (`obsidian`, `dusk`, `paper`, `nord` themes) |
+| `cli/main.blood` | Standalone CLI (`hemos`, `-c`, `selftest`, `desktop`, `mcp`, `--help`, `--version`) |
+| `cli/mcp.blood` | JSON-RPC 2.0 stdio MCP server (`hemos_exec`, `hemos_selftest`, `hemos_vfs_read`) |
+| `boot/` | Freestanding Multiboot1 x86-64/x86 bare-metal kernel (`boot.S`, `kmain.c`, `linker.ld`, `Makefile`) |
+
+## Blood DevTools Suite
+
+hemOS is part of a 9-tool pure-Blood, zero-dependency developer & systems tooling suite:
+
+| Tool | Purpose | Links |
+|---|---|---|
+| **[hemOS](https://jrh89.github.io/hemos/)** | Coherent capability microkernel OS in Pure Blood (`caps: []` core, 0 ambient root, `/sys/*` JSON VFS, x86-64 QEMU boot, MCP) *(this repo)* | [GitHub](https://github.com/JRH89/hemos) · [Landing Page](https://jrh89.github.io/hemos/) |
+| **[plasma](https://jrh89.github.io/plasma/)** | Pure-Blood UI component kit & design system (`shadcn/ui` for Blood, 12 components, 4 themes, `caps: []`) | [GitHub](https://github.com/JRH89/plasma) · [Landing Page](https://jrh89.github.io/plasma/) · [Live Kitchen Sink](https://jrh89.github.io/plasma/demo/) |
+| **[coagulate](https://jrh89.github.io/coagulate/)** | Zod-style runtime JSON schema validation & JSON Schema 2020-12 generator | [GitHub](https://github.com/JRH89/coagulate) · [Landing Page](https://jrh89.github.io/coagulate/) |
+| **[aorta](https://jrh89.github.io/aorta/)** | Pure-Blood HTTP router, middleware pipeline & OpenAPI 3.1 framework | [GitHub](https://github.com/JRH89/aorta) · [Landing Page](https://jrh89.github.io/aorta/) · [Live `/docs`](https://jrh89.github.io/aorta/demo/) |
+| **[ekg](https://jrh89.github.io/ekg/)** | Pure-Blood SVG & terminal charting library + CLI + MCP server | [GitHub](https://github.com/JRH89/ekg) · [Landing Page](https://jrh89.github.io/ekg/) |
+| **[bloodbank](https://jrh89.github.io/bloodbank/)** | Zero-recipe CLI tool installer & manager (`cargo install` for Blood) | [GitHub](https://github.com/JRH89/bloodbank) · [Landing Page](https://jrh89.github.io/bloodbank/) |
+| **[lancet](https://jrh89.github.io/lancet/)** | Incremental mutation testing, interactive TUI & MCP server | [GitHub](https://github.com/JRH89/lancet) · [Landing Page](https://jrh89.github.io/lancet/) · [blood.so](https://blood.so/project/jrh89--lancet/) |
+| **[vein](https://jrh89.github.io/vein/)** | Semantic Git diff, typed `needs`/`fails` effect-drift auditor & MCP server | [GitHub](https://github.com/JRH89/vein) · [Landing Page](https://jrh89.github.io/vein/) · [blood.so](https://blood.so/project/jrh89--vein/) |
+| **[serum](https://jrh89.github.io/serum/)** | Effect-aware static API docs, `llms.txt` exporter & MCP server | [GitHub](https://github.com/JRH89/serum) · [Landing Page](https://jrh89.github.io/serum/) · [blood.so](https://blood.so/project/jrh89--serum/) |
+
+## License
+
+MIT — Copyright (c) 2026 Jared Hooker.

@@ -1,0 +1,125 @@
+namespace hemos
+
+test "kernel boots with init, vfsd, console-srv and clean page accounting" {
+    let k = boot_kernel()
+    assert(k.tasks.len() == 3)
+    assert(k.current_pid == 1)
+    assert(k.tasks[0].state == .Running)
+    assert(k.tasks[1].state == .Ready)
+    let ms = mem_stats(k)
+    assert(ms.used_pages == 4)
+    assert(ms.free_pages == TOTAL_PAGES - 4)
+}
+
+test "capability scope enforcement blocks cross-directory and prefix-confusion escapes" {
+    let k = boot_kernel()
+    let p = (try spawn_task(mut k, 1, "scoped-app", 10)).ok() ?? 0
+    // Grant read-only access strictly to /home
+    let _ = (try grant_cap(mut k, 1, p, .FsRead, "/home")).ok() ?? 0
+    // Exact dir child allowed
+    assert((try vfs_read(k, p, "/home/readme.txt")).is_ok())
+    // Cross-directory escape denied
+    assert((try vfs_read(k, p, "/etc/os-release")).is_err())
+    // Prefix-confusion escape (/home2 != /home/...) denied
+    assert((try vfs_write(mut k, 1, "/home2/secret.txt", "secret")).is_ok())
+    assert((try vfs_read(k, p, "/home2/secret.txt")).is_err())
+    // Exact file grant allows only that file, not sibling
+    let p2 = (try spawn_task(mut k, 1, "file-app", 10)).ok() ?? 0
+    let _ = (try grant_cap(mut k, 1, p2, .FsRead, "/etc/os-release")).ok() ?? 0
+    assert((try vfs_read(k, p2, "/etc/os-release")).is_ok())
+    assert((try vfs_read(k, p2, "/etc/motd")).is_err())
+    // Wildcard '*' and root '/' scopes allow any path
+    let p3 = (try spawn_task(mut k, 1, "star-app", 10)).ok() ?? 0
+    let _ = (try grant_cap(mut k, 1, p3, .FsRead, "*")).ok() ?? 0
+    assert((try vfs_read(k, p3, "/etc/motd")).is_ok())
+    assert((try vfs_read(k, 2, "/etc/os-release")).is_ok())
+}
+
+test "capability isolation, delegation, and cascade revocation work end to end" {
+    let k = boot_kernel()
+    let p1 = (try spawn_task(mut k, 1, "worker-a", 10)).ok() ?? 0
+    let p2 = (try spawn_task(mut k, 1, "worker-b", 10)).ok() ?? 0
+    assert(p1 == 4 && p2 == 5)
+
+    // Unprivileged worker has no FsRead
+    assert((try vfs_read(k, p1, "/etc/os-release")).is_err())
+
+    // Grant /etc to p1, then p1 delegates /etc/os-release to p2
+    let c1 = (try grant_cap(mut k, 1, p1, .FsRead, "/etc")).ok() ?? 0
+    let _ = (try grant_cap(mut k, p1, p2, .FsRead, "/etc/os-release")).ok() ?? 0
+    assert((try vfs_read(k, p2, "/etc/os-release")).is_ok())
+
+    // Revoking c1 cascades to p2's delegated token!
+    let rev = (try revoke_cap(mut k, 1, c1)).ok() ?? 0
+    assert(rev == 2)
+    assert((try vfs_read(k, p1, "/etc/os-release")).is_err())
+    assert((try vfs_read(k, p2, "/etc/os-release")).is_err())
+}
+
+test "page allocator prevents double-free and kill_task reclaims all pages" {
+    let k = boot_kernel()
+    let before = mem_stats(k).used_pages
+    let p = (try spawn_task(mut k, 1, "mem-hog", 10)).ok() ?? 0
+    let f1 = (try alloc_page(mut k, p)).ok() ?? 999
+    let _ = (try alloc_page(mut k, p)).ok() ?? 999
+    assert(mem_stats(k).used_pages == before + 3)
+
+    // Free once succeeds, double-free rejected
+    assert((try free_page(mut k, p, f1)).is_ok())
+    assert((try free_page(mut k, p, f1)).is_err())
+
+    // Killing task reclaims remaining pages cleanly
+    let reclaimed = (try kill_task(mut k, 1, p)).ok() ?? 0
+    assert(reclaimed == 2)
+    assert(mem_stats(k).used_pages == before)
+}
+
+test "structured VFS exposes live /sys JSON and protects /sys as read-only" {
+    let k = boot_kernel()
+    let procs = (try vfs_read(k, 1, "/sys/procs")).ok() ?? ""
+    assert(procs.contains("\"name\":\"init\"") && procs.contains("\"name\":\"vfsd\""))
+
+    let mem = (try vfs_read(k, 1, "/sys/mem")).ok() ?? ""
+    assert(mem.contains("\"page_size\":4096"))
+
+    assert((try vfs_write(mut k, 1, "/sys/mem", "hack")).is_err())
+    assert((try vfs_write(mut k, 1, "/tmp/hello.txt", "hi")).is_ok())
+    assert(((try vfs_read(k, 1, "/tmp/hello.txt")).ok() ?? "") == "hi")
+}
+
+test "kernel selftest and shell commands pass cleanly" {
+    let k = boot_kernel()
+    let report = exec_shell_line(mut k, "selftest")
+    assert(report.contains("ALL 5 KERNEL SUBSYSTEM CHECKS PASSED."))
+    let out = exec_shell_line(mut k, "uname")
+    assert(out.contains("hemOS"))
+}
+
+test "tiling desktop isolates app capabilities, computes master-stack layout, and reclaims pages on close" {
+    let k = boot_kernel()
+    let before_pages = mem_stats(k).used_pages
+    let d = init_desktop(mut k, .Obsidian)
+    assert(d.windows.len() == 3)
+    assert(mem_stats(k).used_pages == before_pages + 3)
+
+    // Master-stack tiling on 1920x1080 for workspace 1 (2 windows: terminal + sysmon)
+    let rects = tile_workspace(d, 1920, 1080)
+    assert(rects.len() == 2)
+    assert(rects[0].w > rects[1].w)
+    assert(rects[0].y == d.bar_height + d.gap)
+
+    // Sysmon (window #2, pid 5) can read /sys/mem but is DENIED /etc/os-release!
+    let sysmon_pid = d.windows[1].pid
+    assert((try vfs_read(k, sysmon_pid, "/sys/mem")).is_ok())
+    assert((try vfs_read(k, sysmon_pid, "/etc/os-release")).is_err())
+
+    // Closing sysmon window kills its PID and reclaims its page frame
+    let reclaimed = (try close_window(mut k, mut d, d.windows[1].id)).ok() ?? 0
+    assert(reclaimed == 1)
+    assert(d.windows.len() == 2)
+    assert(mem_stats(k).used_pages == before_pages + 2)
+
+    // Desktop HTML generator produces valid standalone zero-bloat desktop
+    let html = render_desktop_html(k, d)
+    assert(html.contains("hemOS Desktop") && html.contains("data-theme=\"obsidian\""))
+}

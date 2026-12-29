@@ -1,0 +1,95 @@
+namespace hemos
+
+/// Lists entries in a directory under the unified structured VFS (`/`, `/sys`, `/etc`, `/home`, `/tmp`).
+pub fn vfs_list(k: Kernel, caller_pid: u64, dir_in: str) -> Vec<str> fails { KernelError } {
+    let dir = dir_in.trim()
+    if dir.is_empty() { dir = "/" }
+    require_cap(k, caller_pid, .FsRead, dir)?
+
+    if dir == "/" {
+        return ["etc/", "home/", "sys/", "tmp/"]
+    }
+    if dir == "/sys" {
+        return ["caps", "ipc", "kernel", "mem", "procs", "uptime"]
+    }
+
+    let prefix = if dir.ends_with("/") { dir.clone() } else { "$dir/" }
+    let out: Vec<str> = []
+    for path in k.files.keys_view() {
+        if path.starts_with(prefix) {
+            let rel = slice_str(path, prefix.len(), path.len())
+            if !rel.is_empty() && !out.contains(rel) {
+                out.push(rel)
+            }
+        }
+    }
+    out.sort()
+    out
+}
+
+/// Reads a file or live structured `/sys/*` virtual object (capability-checked!).
+pub fn vfs_read(k: Kernel, caller_pid: u64, path_in: str) -> str fails { KernelError } {
+    let path = path_in.trim()
+    require_cap(k, caller_pid, .FsRead, path)?
+
+    if path == "/sys/kernel" {
+        return "{\"name\":\"hemOS\",\"version\":\"$VERSION\",\"arch\":\"x86_64-blood\",\"model\":\"capability-microkernel\",\"zero_deps\":true}\n"
+    }
+    if path == "/sys/uptime" {
+        return "{\"uptime_ticks\":${k.uptime_ticks},\"current_pid\":${k.current_pid}}\n"
+    }
+    if path == "/sys/mem" {
+        let ms = mem_stats(k)
+        return "{\"page_size\":$PAGE_SIZE,\"total_pages\":${ms.total_pages},\"used_pages\":${ms.used_pages},\"free_pages\":${ms.free_pages},\"used_kb\":${ms.used_kb},\"total_kb\":${ms.total_kb}}\n"
+    }
+    if path == "/sys/procs" {
+        let out = std.bytes.Bytes.with_capacity(512)
+        out.push_str("[")
+        for i in 0..k.tasks.len() {
+            let t = k.tasks[i]
+            if i > 0 { out.push_byte(',') }
+            out.push_str("{\"pid\":${t.pid},\"ppid\":${t.parent_pid},\"name\":")
+            std.json.push_str(mut out, t.name)
+            out.push_str(",\"state\":\"${task_state_name(t.state)}\",\"pages\":${t.owned_pages.len()},\"ticks\":${t.ticks}}")
+        }
+        out.push_str("]\n")
+        return out.to_str() ?? "[]\n"
+    }
+    if path == "/sys/caps" {
+        let out = std.bytes.Bytes.with_capacity(512)
+        out.push_str("[")
+        let first = true
+        for c in k.caps {
+            if c.revoked { continue }
+            if !first { out.push_byte(',') }
+            first = false
+            out.push_str("{\"id\":${c.id},\"pid\":${c.owner_pid},\"kind\":\"${cap_name(c.kind)}\",\"scope\":")
+            std.json.push_str(mut out, c.scope)
+            out.push_str("}")
+        }
+        out.push_str("]\n")
+        return out.to_str() ?? "[]\n"
+    }
+    if path == "/sys/ipc" {
+        return "{\"queued_messages\":${k.ipc_queue.len()}}\n"
+    }
+
+    if k.files.lookup(path) is .Some(content) {
+        return content
+    }
+    fail KernelError { code: "ENOENT", message: "no such VFS object: $path" }
+}
+
+/// Writes a mutable file in the VFS (read-only `/sys/*` is kernel-protected!).
+pub fn vfs_write(mut k: Kernel, caller_pid: u64, path_in: str, content: str) fails { KernelError } {
+    let path = path_in.trim()
+    if !path.starts_with("/") {
+        fail KernelError { code: "EINVAL", message: "VFS path must be absolute: '$path'" }
+    }
+    if path == "/sys" || path.starts_with("/sys/") {
+        fail KernelError { code: "EROFS", message: "/sys is a read-only structured kernel namespace" }
+    }
+    require_cap(k, caller_pid, .FsWrite, path)?
+    k.files.insert(path.clone(), content.clone())
+    log_kmsg(mut k, "vfs: pid $caller_pid wrote $path (${content.len()}B)")
+}

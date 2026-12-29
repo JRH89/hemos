@@ -1,0 +1,90 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+      include_macos:
+        description: "Also build macOS arm64 binary"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Build linux-x86_64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh | sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Build & package
+        run: |
+          blood test
+          blood check
+          blood lint
+          blood build hemos_cli.main -o hemos
+          ./hemos selftest
+          tar -czf hemos-linux-x86_64.tar.gz hemos LICENSE README.md
+          sha256sum hemos-linux-x86_64.tar.gz > hemos-linux-x86_64.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hemos-linux-x86_64
+          path: |
+            hemos-linux-x86_64.tar.gz
+            hemos-linux-x86_64.sha256
+
+  build-macos:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.include_macos }}
+    name: Build macos-arm64
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh | sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+      - name: Build & package
+        run: |
+          blood build hemos_cli.main -o hemos
+          tar -czf hemos-macos-arm64.tar.gz hemos LICENSE README.md
+          shasum -a 256 hemos-macos-arm64.tar.gz > hemos-macos-arm64.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hemos-macos-arm64
+          path: |
+            hemos-macos-arm64.tar.gz
+            hemos-macos-arm64.sha256
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create or update release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          cat dist/*.sha256 > dist/SHA256SUMS.txt
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/hemos-*.tar.gz dist/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" dist/hemos-*.tar.gz dist/SHA256SUMS.txt \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "hemOS $TAG" \
+              --notes "Coherent capability microkernel OS written in pure Blood (std-only, 0 external deps) + bare-metal x86-64 QEMU boot target."
+          fi

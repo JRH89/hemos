@@ -1,0 +1,7 @@
+/hemos
+boot/build/
+*.iso
+*.elf
+*.o
+*.tar.gz
+.blood-store/

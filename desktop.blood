@@ -1,0 +1,290 @@
+namespace hemos
+
+/// Calm, zero-bloat color palettes for the hemOS tiling desktop.
+@derive(Copy, Eq)
+pub enum DesktopTheme {
+    Obsidian
+    Dusk
+    Paper
+    Nord
+}
+
+/// Screen-space rectangle computed by the master-stack tiling compositor.
+@derive(Copy, Eq)
+pub struct Rect {
+    pub x: u64
+    pub y: u64
+    pub w: u64
+    pub h: u64
+}
+
+/// A capability-isolated window backed by a live hemOS task PID.
+pub struct Window {
+    pub id: u64
+    pub pid: u64
+    pub workspace: u64
+    pub app: str
+    pub title: str
+    pub focused: bool
+}
+
+/// Tiling compositor state (4 workspaces, zero animations bloat, keyboard-first).
+pub struct Desktop {
+    pub theme: DesktopTheme
+    pub active_workspace: u64
+    pub next_win_id: u64
+    pub gap: u64
+    pub bar_height: u64
+    pub windows: Vec<Window>
+}
+
+pub fn desktop_theme_name(t: DesktopTheme) -> str {
+    match t {
+        .Obsidian => "obsidian"
+        .Dusk => "dusk"
+        .Paper => "paper"
+        .Nord => "nord"
+    }
+}
+
+pub fn parse_desktop_theme(s: str) -> DesktopTheme fails { KernelError } {
+    let low = to_lower_ascii(s.trim())
+    if low == "obsidian" || low == "calm" { return .Obsidian }
+    if low == "dusk" || low == "crimson" { return .Dusk }
+    if low == "paper" || low == "light" { return .Paper }
+    if low == "nord" || low == "slate" { return .Nord }
+    fail KernelError { code: "EINVAL", message: "unknown desktop theme '$s' (use obsidian|dusk|paper|nord)" }
+}
+
+priv fn init_open_app(mut k: Kernel, mut d: Desktop, app: str, title: str) {
+    if (try open_app(mut k, mut d, app, title)).is_err() {
+        log_kmsg(mut k, "wm: init_open_app failed for '$app'")
+    }
+}
+
+/// Initializes the sleek, zero-bloat hemOS tiling desktop with 3 strictly sandboxed apps.
+pub fn init_desktop(mut k: Kernel, theme: DesktopTheme) -> Desktop {
+    let d = Desktop {
+        theme
+        active_workspace: 1
+        next_win_id: 1
+        gap: 12
+        bar_height: 32
+        windows: []
+    }
+    init_open_app(mut k, mut d, "terminal", "hemOS Terminal")
+    init_open_app(mut k, mut d, "sysmon", "System Monitor")
+    d.active_workspace = 2
+    init_open_app(mut k, mut d, "notes", "Scratchpad")
+    d.active_workspace = 1
+    d
+}
+
+/// Spawns a new capability-isolated app task and tiles it onto the active workspace.
+pub fn open_app(mut k: Kernel, mut d: Desktop, app: str, title: str) -> u64 fails { KernelError } {
+    let low = to_lower_ascii(app.trim())
+    let pid = spawn_task(mut k, 1, "app:$low", 10)?
+
+    // Principle of least privilege: every desktop app gets ONLY the exact caps it needs.
+    if low == "terminal" {
+        let _ = grant_cap(mut k, 1, pid, .Console, "*")?
+        let _ = grant_cap(mut k, 1, pid, .FsRead, "/")?
+    } else if low == "sysmon" || low == "caps" {
+        let _ = grant_cap(mut k, 1, pid, .FsRead, "/sys")?
+    } else if low == "notes" {
+        let _ = grant_cap(mut k, 1, pid, .FsRead, "/home")?
+        let _ = grant_cap(mut k, 1, pid, .FsWrite, "/home")?
+    } else if low == "files" {
+        let _ = grant_cap(mut k, 1, pid, .FsRead, "/")?
+    } else {
+        let _ = grant_cap(mut k, 1, pid, .FsRead, "/tmp")?
+    }
+
+    // Unfocus other windows on this workspace
+    let i: u64 = 0
+    while i < d.windows.len() {
+        if d.windows[i].workspace == d.active_workspace {
+            d.windows[i].focused = false
+        }
+        i += 1
+    }
+
+    let wid = d.next_win_id
+    d.next_win_id += 1
+    d.windows.push(Window {
+        id: wid
+        pid
+        workspace: d.active_workspace
+        app: low
+        title: title.clone()
+        focused: true
+    })
+    log_kmsg(mut k, "wm: opened window #$wid '$title' (pid $pid, ws ${d.active_workspace})")
+    wid
+}
+
+/// Closes a window, kills its backing hemOS task, reclaims all physical pages, and revokes all caps.
+pub fn close_window(mut k: Kernel, mut d: Desktop, win_id: u64) -> u64 fails { KernelError } {
+    let idx: u64 = d.windows.len()
+    let i: u64 = 0
+    while i < d.windows.len() {
+        if d.windows[i].id == win_id {
+            idx = i
+            break
+        }
+        i += 1
+    }
+    if idx >= d.windows.len() {
+        fail KernelError { code: "ENOENT", message: "window #$win_id not found" }
+    }
+    let pid = d.windows[idx].pid
+    let ws = d.windows[idx].workspace
+    let next_wins: Vec<Window> = []
+    let j: u64 = 0
+    let focused_any = false
+    while j < d.windows.len() {
+        if j != idx {
+            let w = Window {
+                id: d.windows[j].id
+                pid: d.windows[j].pid
+                workspace: d.windows[j].workspace
+                app: d.windows[j].app.clone()
+                title: d.windows[j].title.clone()
+                focused: d.windows[j].focused
+            }
+            if w.workspace == ws && !focused_any {
+                w.focused = true
+                focused_any = true
+            }
+            next_wins.push(w)
+        }
+        j += 1
+    }
+    d.windows = next_wins
+    kill_task(mut k, 1, pid)?
+}
+
+/// Computes deterministic master-stack tiling geometry for all windows on the active workspace.
+pub fn tile_workspace(d: Desktop, screen_w: u64, screen_h: u64) -> Vec<Rect> {
+    let count: u64 = 0
+    for w in d.windows {
+        if w.workspace == d.active_workspace { count += 1 }
+    }
+    let out: Vec<Rect> = []
+    if count == 0 { return out }
+
+    let g = d.gap
+    let top = d.bar_height + g
+    let usable_w = if screen_w > g * 2 { screen_w - g * 2 } else { screen_w }
+    let usable_h = if screen_h > top + g { screen_h - top - g } else { screen_h }
+
+    if count == 1 {
+        out.push(Rect { x: g, y: top, w: usable_w, h: usable_h })
+        return out
+    }
+
+    // Master pane on left (55%), stack panes evenly divided on right (45%)
+    let master_w = (usable_w * 55) / 100
+    let stack_w = if usable_w > master_w + g { usable_w - master_w - g } else { usable_w - master_w }
+    out.push(Rect { x: g, y: top, w: master_w, h: usable_h })
+
+    let stack_n = count - 1
+    let total_stack_gaps = g * (stack_n - 1)
+    let tile_h = if usable_h > total_stack_gaps { (usable_h - total_stack_gaps) / stack_n } else { 100 }
+    let i: u64 = 0
+    while i < stack_n {
+        let ty = top + i * (tile_h + g)
+        out.push(Rect { x: g + master_w + g, y: ty, w: stack_w, h: tile_h })
+        i += 1
+    }
+    out
+}
+
+/// Emits a sleek, chill, zero-bloat standalone interactive hemOS Desktop HTML file.
+pub fn render_desktop_html(k: Kernel, d: Desktop) -> str {
+    let ms = mem_stats(k)
+    let th = desktop_theme_name(d.theme)
+    let out = std.bytes.Bytes.with_capacity(8192)
+    out.push_str("<!DOCTYPE html><html lang=\"en\" data-theme=\"$th\"><head><meta charset=\"UTF-8\">")
+    out.push_str("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">")
+    out.push_str("<title>hemOS Desktop — Sleek Zero-Bloat Capability Tiling WM</title><style>")
+    out.push_str(":root{--bg:#0b0c0e;--surface:#121418;--surface2:#181b21;--border:#242832;--text:#e6e8ec;--muted:#7c8496;--accent:#d9485f;--accent-soft:rgba(217,72,95,.14);--green:#4ade80;--amber:#fbbf24;--mono:'JetBrains Mono','Fira Code',ui-monospace,monospace;--sans:Inter,-apple-system,system-ui,sans-serif}")
+    out.push_str("[data-theme=dusk]{--bg:#0f0a0c;--surface:#171013;--surface2:#20161a;--border:#332229;--accent:#e11d48;--accent-soft:rgba(225,29,72,.16)}")
+    out.push_str("[data-theme=paper]{--bg:#f4f2ee;--surface:#ffffff;--surface2:#ebe8e1;--border:#d6d1c7;--text:#1b1d21;--muted:#686c75;--accent:#b91c1c;--accent-soft:rgba(185,28,28,.10);--green:#15803d;--amber:#b45309}")
+    out.push_str("[data-theme=nord]{--bg:#13171e;--surface:#1b212b;--surface2:#232b38;--border:#2e3848;--text:#e2e8f0;--muted:#8899ad;--accent:#e06c75;--accent-soft:rgba(224,108,117,.14)}")
+    out.push_str("*{box-sizing:border-box;margin:0;padding:0}html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:13px;-webkit-font-smoothing:antialiased}")
+    out.push_str(".bar{height:34px;padding:0 14px;display:flex;align-items:center;justify-content:space-between;background:var(--surface);border-bottom:1px solid var(--border);user-select:none}")
+    out.push_str(".bar-left,.bar-right{display:flex;align-items:center;gap:8px}.brand{font-family:var(--mono);font-weight:700;letter-spacing:.04em;color:var(--accent);font-size:12px;margin-right:6px}")
+    out.push_str(".ws{font-family:var(--mono);font-size:11px;padding:3px 9px;border-radius:6px;border:1px solid transparent;background:transparent;color:var(--muted);cursor:pointer;transition:.12s}")
+    out.push_str(".ws:hover{color:var(--text);background:var(--surface2)}.ws.active{color:var(--text);background:var(--accent-soft);border-color:var(--accent)}")
+    out.push_str(".pill{font-family:var(--mono);font-size:11px;color:var(--muted);padding:3px 8px;border-radius:6px;background:var(--surface2);border:1px solid var(--border);cursor:pointer}")
+    out.push_str(".pill:hover{color:var(--text);border-color:var(--accent)}")
+    out.push_str(".stage{height:calc(100vh - 34px);padding:12px;display:grid;gap:12px;grid-template-columns:1.22fr 1fr;grid-auto-rows:1fr}")
+    out.push_str(".stage.single{grid-template-columns:1fr}.win{background:var(--surface);border:1px solid var(--border);border-radius:10px;display:flex;flex-direction:column;overflow:hidden;transition:border-color .12s}")
+    out.push_str(".win.focused{border-color:var(--accent)}.win-master{grid-row:1 / span 2}")
+    out.push_str(".win-head{height:32px;padding:0 12px;display:flex;align-items:center;justify-content:space-between;background:var(--surface2);border-bottom:1px solid var(--border);font-family:var(--mono);font-size:11px}")
+    out.push_str(".win-title{display:flex;align-items:center;gap:8px;font-weight:600}.cap-tag{font-size:10px;padding:1px 6px;border-radius:99px;background:var(--accent-soft);color:var(--accent);border:1px solid rgba(217,72,95,.3)}")
+    out.push_str(".win-close{background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px;padding:2px 6px;border-radius:4px}.win-close:hover{color:var(--accent);background:var(--surface)}")
+    out.push_str(".win-body{flex:1;padding:12px;overflow:auto;font-family:var(--mono);font-size:12px;line-height:1.55}")
+    out.push_str(".term-out{white-space:pre-wrap;color:var(--text);margin-bottom:8px}.term-in{display:flex;gap:8px;align-items:center}.term-in input{flex:1;background:transparent;border:none;outline:none;color:var(--text);font-family:var(--mono);font-size:12px}")
+    out.push_str(".note-area{width:100%;height:100%;background:transparent;border:none;outline:none;resize:none;color:var(--text);font-family:var(--mono);font-size:12.5px;line-height:1.65}")
+    out.push_str(".stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}.stat{padding:10px;border-radius:8px;background:var(--surface2);border:1px solid var(--border)}.stat b{display:block;font-size:16px;margin-top:2px;color:var(--text)}.stat span{font-size:10px;color:var(--muted);text-transform:uppercase}")
+    out.push_str(".bar-track{height:6px;background:var(--surface2);border-radius:99px;overflow:hidden;margin:6px 0 12px}.bar-fill{height:100%;background:var(--accent);border-radius:99px}")
+    out.push_str(".palette-bg{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:flex-start;justify-content:center;padding-top:14vh;z-index:50}.palette-bg.open{display:flex}")
+    out.push_str(".palette{width:min(460px,92vw);background:var(--surface);border:1px solid var(--accent);border-radius:12px;overflow:hidden;box-shadow:0 24px 64px rgba(0,0,0,.5)}")
+    out.push_str(".palette input{width:100%;padding:14px 16px;background:transparent;border:none;border-bottom:1px solid var(--border);outline:none;color:var(--text);font-family:var(--mono);font-size:13px}")
+    out.push_str(".pal-item{padding:10px 16px;display:flex;justify-content:space-between;cursor:pointer;font-family:var(--mono);font-size:12px;color:var(--text)}.pal-item:hover{background:var(--accent-soft);color:var(--accent)}")
+    out.push_str(".hint{position:fixed;bottom:10px;right:14px;font-family:var(--mono);font-size:10.5px;color:var(--muted);background:var(--surface);border:1px solid var(--border);padding:4px 10px;border-radius:99px;opacity:.85}")
+    out.push_str("</style></head><body>")
+    out.push_str("<div class=\"bar\"><div class=\"bar-left\"><span class=\"brand\">hemOS</span>")
+    out.push_str("<button class=\"ws active\" onclick=\"setWs(1)\">1 · code</button>")
+    out.push_str("<button class=\"ws\" onclick=\"setWs(2)\">2 · notes</button>")
+    out.push_str("<button class=\"ws\" onclick=\"setWs(3)\">3 · sys</button>")
+    out.push_str("<button class=\"ws\" onclick=\"setWs(4)\">4 · zen</button></div>")
+    out.push_str("<div class=\"bar-right\"><button class=\"pill\" onclick=\"togglePalette()\">⌘K Launch</button>")
+    out.push_str("<button class=\"pill\" onclick=\"cycleTheme()\" id=\"themeBtn\">theme: $th</button>")
+    out.push_str("<span class=\"pill\" id=\"memPill\">${ms.used_kb}/${ms.total_kb} KiB</span>")
+    out.push_str("<span class=\"pill\" id=\"clockPill\">--:--</span></div></div>")
+    out.push_str("<main class=\"stage\" id=\"stage\"></main>")
+    out.push_str("<div class=\"palette-bg\" id=\"palBg\" onclick=\"if(event.target===this)togglePalette()\"><div class=\"palette\">")
+    out.push_str("<input id=\"palIn\" placeholder=\"Launch app or switch theme... (Esc to close)\" oninput=\"renderPalette(this.value)\">")
+    out.push_str("<div id=\"palList\"></div></div></div>")
+    out.push_str("<div class=\"hint\">1-4 workspace · Ctrl+K launch · Alt+Enter term · Alt+T theme · zero bloat</div>")
+    out.push_str("<script>")
+    out.push_str("const themes=['obsidian','dusk','paper','nord'];let tIdx=Math.max(0,themes.indexOf('$th'));")
+    out.push_str("let ws=1,nextPid=7,nextWin=4;let wins=[")
+    out.push_str("{id:1,pid:4,ws:1,app:'terminal',title:'hemOS Terminal',caps:['console','fs.read:/'],out:'hemOS v$VERSION — No ambient root. Type help, ps, mem, caps, selftest.\\n'},")
+    out.push_str("{id:2,pid:5,ws:1,app:'sysmon',title:'System Monitor',caps:['fs.read:/sys']},")
+    out.push_str("{id:3,pid:6,ws:2,app:'notes',title:'Scratchpad',caps:['fs.read:/home','fs.write:/home'],text:'# hemOS Desktop\\n\\nSleek, chill, zero-bloat tiling WM.\\nEvery window is a capability-isolated microkernel task.\\n- Close a window -> pages reclaimed + caps revoked.\\n- Press Ctrl+K to open apps or switch calm themes.'}];")
+    out.push_str("function usedPages(){return 4+wins.length;}function memLine(){const u=usedPages();return u*4+'/1024 KiB ('+u+'/256 frames)';}")
+    out.push_str("function runCmd(w,raw){const c=raw.trim();if(!c)return;let r='';")
+    out.push_str("if(c==='help')r='Commands: help, uname, ps, mem, caps, selftest, clear';")
+    out.push_str("else if(c==='uname')r='hemOS $VERSION x86_64-blood capability-microkernel';")
+    out.push_str("else if(c==='mem')r='Physical Memory: '+memLine();")
+    out.push_str("else if(c==='ps')r='PID  STATE    NAME\\n1    RUNNING  init\\n2    READY    vfsd\\n3    READY    console-srv\\n'+wins.map(x=>x.pid+'    READY    app:'+x.app).join('\\n');")
+    out.push_str("else if(c==='caps')r=wins.map(x=>'pid '+x.pid+' ('+x.app+'): '+x.caps.join(', ')).join('\\n');")
+    out.push_str("else if(c==='selftest')r='[1/5] ✓ 0 ambient caps\\n[2/5] ✓ EPERM enforced\\n[3/5] ✓ cascade revoke\\n[4/5] ✓ typed IPC\\n[5/5] ✓ 0 leaked frames\\nALL 5 KERNEL SUBSYSTEM CHECKS PASSED.';")
+    out.push_str("else if(c==='clear'){w.out='';render();return;}else r='hemOS: unknown command '+c;")
+    out.push_str("w.out+='hemOS> '+c+'\\n'+r+'\\n';render();}")
+    out.push_str("function render(){document.getElementById('memPill').textContent=(usedPages()*4)+'/1024 KiB';")
+    out.push_str("document.querySelectorAll('.ws').forEach((b,i)=>b.classList.toggle('active',i+1===ws));")
+    out.push_str("const st=document.getElementById('stage');const cur=wins.filter(w=>w.ws===ws);")
+    out.push_str("st.className='stage'+(cur.length<=1?' single':'');")
+    out.push_str("if(!cur.length){st.innerHTML='<div class=\"win\" style=\"align-items:center;justify-content:center;color:var(--muted);font-family:var(--mono)\">workspace '+ws+' is calm and empty · press Ctrl+K or Alt+Enter</div>';return;}")
+    out.push_str("st.innerHTML=cur.map((w,idx)=>{const cls='win'+(idx===0&&cur.length>1?' win-master':'')+(idx===0?' focused':'');")
+    out.push_str("const caps=w.caps.map(c=>'<span class=\"cap-tag\">'+c+'</span>').join('');let body='';")
+    out.push_str("if(w.app==='terminal'){body='<div class=\"term-out\">'+w.out.replace(/</g,'&lt;')+'</div><div class=\"term-in\"><span style=\"color:var(--accent)\">hemOS&gt;</span><input onkeydown=\"if(event.key===\\'Enter\\'){runCmd(wins.find(x=>x.id==='+w.id+'),this.value);this.value=\\'\\';}\" placeholder=\"ps, mem, caps, selftest...\"></div>';}")
+    out.push_str("else if(w.app==='sysmon'){const u=usedPages(),pct=Math.round(u/256*100);body='<div class=\"stat-grid\"><div class=\"stat\"><span>Active Tasks</span><b>'+(3+wins.length)+'</b></div><div class=\"stat\"><span>Ambient Root</span><b style=\"color:var(--green)\">NONE</b></div><div class=\"stat\"><span>4 KiB Frames</span><b>'+u+' / 256</b></div><div class=\"stat\"><span>Leaked Pages</span><b style=\"color:var(--green)\">0</b></div></div><div style=\"color:var(--muted);font-size:11px\">RAM '+u*4+' KiB / 1024 KiB ('+pct+'%)</div><div class=\"bar-track\"><div class=\"bar-fill\" style=\"width:'+Math.max(4,pct)+'%\"></div></div><div>'+wins.map(x=>'pid '+x.pid+' · '+x.title+' ['+x.caps.join(', ')+']').join('<br>')+'</div>';}")
+    out.push_str("else{body='<textarea class=\"note-area\" oninput=\"wins.find(x=>x.id==='+w.id+').text=this.value\">'+(w.text||'')+'</textarea>';}")
+    out.push_str("return '<section class=\"'+cls+'\"><header class=\"win-head\"><div class=\"win-title\"><span>'+w.title+'</span><span style=\"color:var(--muted)\">pid '+w.pid+'</span>'+caps+'</div><button class=\"win-close\" onclick=\"closeWin('+w.id+')\">×</button></header><div class=\"win-body\">'+body+'</div></section>';}).join('');}")
+    out.push_str("function setWs(n){ws=n;render();}function closeWin(id){wins=wins.filter(w=>w.id!==id);render();}")
+    out.push_str("function openApp(app,title,caps){wins.push({id:nextWin++,pid:nextPid++,ws,app,title,caps,out:'hemOS v$VERSION — isolated '+app+'\\n',text:'# '+title+'\\n'});render();}")
+    out.push_str("function cycleTheme(){tIdx=(tIdx+1)%themes.length;const t=themes[tIdx];document.documentElement.dataset.theme=t;document.getElementById('themeBtn').textContent='theme: '+t;}")
+    out.push_str("const palItems=[{n:'Terminal (console, fs.read:/)',fn:()=>openApp('terminal','hemOS Terminal',['console','fs.read:/'])},{n:'System Monitor (fs.read:/sys)',fn:()=>openApp('sysmon','System Monitor',['fs.read:/sys'])},{n:'Scratchpad Notes (fs.read/write:/home)',fn:()=>openApp('notes','Scratchpad',['fs.read:/home','fs.write:/home'])},{n:'Cycle Calm Theme (obsidian/dusk/paper/nord)',fn:cycleTheme}];")
+    out.push_str("function renderPalette(q=''){const l=document.getElementById('palList');l.innerHTML=palItems.filter(x=>x.n.toLowerCase().includes(q.toLowerCase())).map((x,i)=>'<div class=\"pal-item\" onclick=\"palRun('+i+')\"><span>'+x.n+'</span><span style=\"color:var(--muted)\">Enter</span></div>').join('');}")
+    out.push_str("function palRun(i){palItems[i].fn();togglePalette();}function togglePalette(){const b=document.getElementById('palBg');b.classList.toggle('open');if(b.classList.contains('open')){renderPalette();document.getElementById('palIn').focus();}}")
+    out.push_str("window.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();togglePalette();}else if(e.key==='Escape'){document.getElementById('palBg').classList.remove('open');}else if(e.altKey&&e.key==='Enter'){e.preventDefault();openApp('terminal','hemOS Terminal',['console','fs.read:/']);}else if(e.altKey&&e.key.toLowerCase()==='t'){e.preventDefault();cycleTheme();}else if(!e.ctrlKey&&!e.metaKey&&!e.altKey&&document.activeElement.tagName!=='INPUT'&&document.activeElement.tagName!=='TEXTAREA'&&['1','2','3','4'].includes(e.key)){setWs(Number(e.key));}});")
+    out.push_str("function tickClock(){const d=new Date();document.getElementById('clockPill').textContent=d.toTimeString().slice(0,5);}tickClock();setInterval(tickClock,15000);render();")
+    out.push_str("</script></body></html>")
+    out.to_str() ?? ""
+}

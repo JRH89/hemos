@@ -1,0 +1,387 @@
+namespace hemos
+
+@derive(Copy)
+pub struct MemStats {
+    pub total_pages: u64
+    pub used_pages: u64
+    pub free_pages: u64
+    pub total_kb: u64
+    pub used_kb: u64
+    pub free_kb: u64
+}
+
+pub fn log_kmsg(mut k: Kernel, msg: str) {
+    k.dmesg.push("[tick ${k.uptime_ticks}] $msg")
+}
+
+/// Boots a fresh hemOS microkernel instance with PID 1 (`init`), system services, and structured `/etc` + `/home`.
+pub fn boot_kernel() -> Kernel {
+    let owners: Vec<u64> = Vec.filled(TOTAL_PAGES, 0)
+    let k = Kernel {
+        uptime_ticks: 0
+        next_pid: 1
+        next_cap_id: 1
+        next_msg_id: 1
+        current_pid: 1
+        halted: false
+        mm: PageAllocator { total_pages: TOTAL_PAGES, owners }
+        tasks: []
+        caps: []
+        ipc_queue: []
+        files: Map.new()
+        dmesg: []
+    }
+
+    log_kmsg(mut k, "hemOS v$VERSION booting (capability microkernel, pure Blood)")
+    log_kmsg(mut k, "mm: initialized $TOTAL_PAGES physical 4 KiB frames (${TOTAL_PAGES * 4} KiB)")
+
+    // PID 1: init (holds root minting capability SysAdmin + Console + Fs + Proc + Ipc + Mem)
+    let init_pid = create_task_internal(mut k, 0, "init", 1)
+    let _ = mint_cap_internal(mut k, init_pid, .SysAdmin, "*", 0)
+    let _ = mint_cap_internal(mut k, init_pid, .Console, "*", 0)
+    let _ = mint_cap_internal(mut k, init_pid, .FsRead, "/", 0)
+    let _ = mint_cap_internal(mut k, init_pid, .FsWrite, "/", 0)
+    let _ = mint_cap_internal(mut k, init_pid, .ProcSpawn, "*", 0)
+    let _ = mint_cap_internal(mut k, init_pid, .ProcKill, "*", 0)
+    let _ = mint_cap_internal(mut k, init_pid, .IpcSend, "*", 0)
+    let _ = mint_cap_internal(mut k, init_pid, .IpcRecv, "*", 0)
+    let _ = mint_cap_internal(mut k, init_pid, .MemAlloc, "*", 0)
+    boot_alloc_page(mut k, init_pid)
+    boot_alloc_page(mut k, init_pid)
+
+    // PID 2: vfsd (isolated VFS service — only FsRead/FsWrite + Ipc + Mem, NO SysAdmin!)
+    let vfs_pid = create_task_internal(mut k, init_pid, "vfsd", 2)
+    let _ = mint_cap_internal(mut k, vfs_pid, .FsRead, "/", 0)
+    let _ = mint_cap_internal(mut k, vfs_pid, .FsWrite, "/tmp", 0)
+    let _ = mint_cap_internal(mut k, vfs_pid, .IpcSend, "*", 0)
+    let _ = mint_cap_internal(mut k, vfs_pid, .IpcRecv, "*", 0)
+    let _ = mint_cap_internal(mut k, vfs_pid, .MemAlloc, "*", 0)
+    boot_alloc_page(mut k, vfs_pid)
+
+    // PID 3: console-srv (isolated TTY/serial driver — only Console + Ipc + Mem)
+    let con_pid = create_task_internal(mut k, init_pid, "console-srv", 3)
+    let _ = mint_cap_internal(mut k, con_pid, .Console, "*", 0)
+    let _ = mint_cap_internal(mut k, con_pid, .IpcRecv, "*", 0)
+    let _ = mint_cap_internal(mut k, con_pid, .MemAlloc, "*", 0)
+    boot_alloc_page(mut k, con_pid)
+
+    // Seed clean initial filesystem files
+    k.files.insert("/etc/os-release", "NAME=hemOS\nVERSION=$VERSION\nARCH=x86_64-blood\nMODEL=capability-microkernel\n")
+    k.files.insert("/etc/motd", "Welcome to hemOS v$VERSION — No ambient root. Structured VFS. Typed IPC.\n")
+    k.files.insert("/home/readme.txt", "Try: ps, mem, caps, ls /sys, cat /sys/procs, spawn worker, grant 4 fs.read /home, ipc send 2 ping {\"ok\":true}\n")
+
+    k.current_pid = init_pid
+    if k.tasks.len() > 0 { k.tasks[0].state = .Running }
+    log_kmsg(mut k, "sched: started init (pid 1), vfsd (pid 2), console-srv (pid 3)")
+    k
+}
+
+priv fn boot_alloc_page(mut k: Kernel, pid: u64) {
+    if (try alloc_page(mut k, pid)).is_err() {
+        log_kmsg(mut k, "mm: boot_alloc_page failed for pid $pid")
+    }
+}
+
+priv fn create_task_internal(mut k: Kernel, parent_pid: u64, name: str, priority: u64) -> u64 {
+    let pid = k.next_pid
+    k.next_pid += 1
+    k.tasks.push(Task {
+        pid
+        parent_pid
+        name: name.clone()
+        state: .Ready
+        priority
+        ticks: 0
+        owned_pages: []
+    })
+    pid
+}
+
+priv fn mint_cap_internal(mut k: Kernel, owner_pid: u64, kind: CapKind, scope: str, parent_id: u64) -> u64 {
+    let id = k.next_cap_id
+    k.next_cap_id += 1
+    k.caps.push(CapToken {
+        id
+        owner_pid
+        kind
+        scope: scope.clone()
+        revoked: false
+        parent_id
+    })
+    id
+}
+
+/// Checks whether `scope` covers `target` (e.g. `"*"` or `"/"` or prefix `"/tmp"` covers `"/tmp/a"`).
+pub fn scope_allows(cap_scope: str, target: str) -> bool {
+    if cap_scope == "*" || cap_scope == "/" { return true }
+    if target == cap_scope { return true }
+    if target.starts_with("$cap_scope/") { return true }
+    false
+}
+
+/// Verifies that `pid` holds an active (non-revoked) capability of `kind` covering `target`.
+pub fn has_cap(k: Kernel, pid: u64, kind: CapKind, target: str) -> bool {
+    for c in k.caps {
+        if c.owner_pid == pid && !c.revoked {
+            if c.kind == kind && scope_allows(c.scope, target) {
+                return true
+            }
+            if c.kind == .SysAdmin && c.scope == "*" {
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// Enforces capability check, failing with `EPERM` if unauthorized.
+pub fn require_cap(k: Kernel, pid: u64, kind: CapKind, target: str) fails { KernelError } {
+    if !has_cap(k, pid, kind, target) {
+        fail KernelError {
+            code: "EPERM"
+            message: "pid $pid lacks capability ${cap_name(kind)}($target)"
+        }
+    }
+}
+
+/// Allocates a single physical 4 KiB page frame for `pid` (capability-checked).
+pub fn alloc_page(mut k: Kernel, pid: u64) -> u64 fails { KernelError } {
+    require_cap(k, pid, .MemAlloc, "*")?
+    let frame: u64 = TOTAL_PAGES
+    for i in 0..k.mm.owners.len() {
+        if k.mm.owners[i] == 0 {
+            frame = i
+            break
+        }
+    }
+    if frame >= TOTAL_PAGES {
+        fail KernelError { code: "ENOMEM", message: "out of physical memory ($TOTAL_PAGES pages in use)" }
+    }
+    k.mm.owners[frame] = pid
+    for i in 0..k.tasks.len() {
+        if k.tasks[i].pid == pid {
+            k.tasks[i].owned_pages.push(frame)
+            break
+        }
+    }
+    frame
+}
+
+/// Frees a physical page frame owned by `pid`, rejecting double-free or cross-PID free!
+pub fn free_page(mut k: Kernel, pid: u64, frame: u64) fails { KernelError } {
+    if frame >= k.mm.owners.len() {
+        fail KernelError { code: "EINVAL", message: "invalid page frame #$frame" }
+    }
+    let owner = k.mm.owners[frame]
+    if owner == 0 {
+        fail KernelError { code: "EFAULT", message: "double-free prevented on frame #$frame" }
+    }
+    if owner != pid && !has_cap(k, pid, .SysAdmin, "*") {
+        fail KernelError { code: "EPERM", message: "pid $pid cannot free frame #$frame owned by pid $owner" }
+    }
+    k.mm.owners[frame] = 0
+    for i in 0..k.tasks.len() {
+        if k.tasks[i].pid == owner {
+            let kept: Vec<u64> = []
+            for p in k.tasks[i].owned_pages {
+                if p != frame { kept.push(p) }
+            }
+            k.tasks[i].owned_pages = kept
+            break
+        }
+    }
+}
+
+/// Computes physical memory usage statistics.
+pub fn mem_stats(k: Kernel) -> MemStats {
+    let used: u64 = 0
+    for o in k.mm.owners {
+        if o != 0 { used += 1 }
+    }
+    let free = k.mm.total_pages - used
+    MemStats {
+        total_pages: k.mm.total_pages
+        used_pages: used
+        free_pages: free
+        total_kb: k.mm.total_pages * 4
+        used_kb: used * 4
+        free_kb: free * 4
+    }
+}
+
+/// Spawns a new isolated task with zero ambient capabilities (principle of least privilege!).
+pub fn spawn_task(mut k: Kernel, caller_pid: u64, name: str, priority: u64) -> u64 fails { KernelError } {
+    require_cap(k, caller_pid, .ProcSpawn, "*")?
+    if name.trim().is_empty() {
+        fail KernelError { code: "EINVAL", message: "task name cannot be empty" }
+    }
+    let pid = create_task_internal(mut k, caller_pid, name.trim(), priority)
+    // Grant only MemAlloc by default so it can hold its initial stack frame; zero ambient FS/IPC/Admin!
+    let _ = mint_cap_internal(mut k, pid, .MemAlloc, "*", 0)
+    let _ = alloc_page(mut k, pid)?
+    log_kmsg(mut k, "proc: pid $caller_pid spawned '${name.trim()}' (pid $pid, 0 ambient caps)")
+    pid
+}
+
+/// Grants (delegates) a capability from `caller_pid` to `target_pid` (attenuation enforced!).
+pub fn grant_cap(mut k: Kernel, caller_pid: u64, target_pid: u64, kind: CapKind, scope: str) -> u64 fails { KernelError } {
+    // Caller must hold a capability that covers the requested (kind, scope)!
+    require_cap(k, caller_pid, kind, scope)?
+    let target_exists = false
+    for t in k.tasks {
+        if t.pid == target_pid && t.state != .Exited { target_exists = true }
+    }
+    if !target_exists {
+        fail KernelError { code: "ESRCH", message: "no active task with pid $target_pid" }
+    }
+    // Find parent cap id for cascade revocation tracking
+    let parent_id: u64 = 0
+    for c in k.caps {
+        if c.owner_pid == caller_pid && !c.revoked && (c.kind == kind || c.kind == .SysAdmin) && scope_allows(c.scope, scope) {
+            parent_id = c.id
+            break
+        }
+    }
+    let cid = mint_cap_internal(mut k, target_pid, kind, scope, parent_id)
+    log_kmsg(mut k, "cap: pid $caller_pid granted #${cid} ${cap_name(kind)}($scope) -> pid $target_pid")
+    cid
+}
+
+/// Revokes capability `cap_id` AND transitively cascades revocation to all delegated child capabilities!
+pub fn revoke_cap(mut k: Kernel, caller_pid: u64, cap_id: u64) -> u64 fails { KernelError } {
+    let found = false
+    let owner: u64 = 0
+    for c in k.caps {
+        if c.id == cap_id {
+            found = true
+            owner = c.owner_pid
+            break
+        }
+    }
+    if !found {
+        fail KernelError { code: "ENOENT", message: "capability #$cap_id not found" }
+    }
+    if owner != caller_pid && !has_cap(k, caller_pid, .SysAdmin, "*") {
+        fail KernelError { code: "EPERM", message: "pid $caller_pid cannot revoke capability #$cap_id" }
+    }
+
+    let revoked_ids: Set<u64> = Set.new()
+    let _ = revoked_ids.insert(cap_id)
+    let count: u64 = 0
+    let changed = true
+    while changed {
+        changed = false
+        for i in 0..k.caps.len() {
+            if !k.caps[i].revoked {
+                if revoked_ids.contains(k.caps[i].id) || (k.caps[i].parent_id != 0 && revoked_ids.contains(k.caps[i].parent_id)) {
+                    k.caps[i].revoked = true
+                    let _ = revoked_ids.insert(k.caps[i].id)
+                    count += 1
+                    changed = true
+                }
+            }
+        }
+    }
+    log_kmsg(mut k, "cap: pid $caller_pid revoked #$cap_id ($count token(s) invalidated)")
+    count
+}
+
+/// Terminates `target_pid`, automatically reclaiming all owned physical pages and revoking all its capabilities!
+pub fn kill_task(mut k: Kernel, caller_pid: u64, target_pid: u64) -> u64 fails { KernelError } {
+    if target_pid == 1 {
+        fail KernelError { code: "EPERM", message: "cannot kill init (pid 1)" }
+    }
+    require_cap(k, caller_pid, .ProcKill, "*")?
+    let found_idx = k.tasks.len()
+    for i in 0..k.tasks.len() {
+        if k.tasks[i].pid == target_pid && k.tasks[i].state != .Exited {
+            found_idx = i
+            break
+        }
+    }
+    if found_idx >= k.tasks.len() {
+        fail KernelError { code: "ESRCH", message: "no active task with pid $target_pid" }
+    }
+
+    // Reclaim every physical page owned by target_pid
+    let reclaimed: u64 = 0
+    for f in 0..k.mm.owners.len() {
+        if k.mm.owners[f] == target_pid {
+            k.mm.owners[f] = 0
+            reclaimed += 1
+        }
+    }
+    k.tasks[found_idx].owned_pages = []
+    k.tasks[found_idx].state = .Exited
+
+    // Revoke every capability owned by target_pid
+    for i in 0..k.caps.len() {
+        if k.caps[i].owner_pid == target_pid && !k.caps[i].revoked {
+            k.caps[i].revoked = true
+        }
+    }
+    log_kmsg(mut k, "proc: killed pid $target_pid (reclaimed $reclaimed page(s), revoked caps)")
+    reclaimed
+}
+
+/// Advances the kernel scheduler by `steps` ticks (round-robin across Ready/Running tasks).
+pub fn scheduler_tick(mut k: Kernel, steps: u64) -> u64 {
+    let ran: u64 = 0
+    for _ in 0..steps {
+        k.uptime_ticks += 1
+        let active: Vec<u64> = []
+        for i in 0..k.tasks.len() {
+            if k.tasks[i].state == .Running {
+                k.tasks[i].state = .Ready
+            }
+            if k.tasks[i].state == .Ready {
+                active.push(i)
+            }
+        }
+        if !active.is_empty() {
+            let pick_idx = active[(k.uptime_ticks - 1) % active.len()]
+            k.tasks[pick_idx].state = .Running
+            k.tasks[pick_idx].ticks += 1
+            k.current_pid = k.tasks[pick_idx].pid
+            ran += 1
+        }
+    }
+    ran
+}
+
+/// Sends a typed IPC message from `from_pid` to `to_pid` (capability-gated).
+pub fn ipc_send(mut k: Kernel, from_pid: u64, to_pid: u64, topic: str, payload_json: str) -> u64 fails { KernelError } {
+    require_cap(k, from_pid, .IpcSend, "*")?
+    let id = k.next_msg_id
+    k.next_msg_id += 1
+    k.ipc_queue.push(IpcMessage {
+        id
+        from_pid
+        to_pid
+        topic: topic.clone()
+        payload_json: payload_json.clone()
+        tick: k.uptime_ticks
+    })
+    log_kmsg(mut k, "ipc: #$id pid $from_pid -> pid $to_pid [$topic]")
+    id
+}
+
+/// Receives the next queued IPC message addressed to `pid` (FIFO, capability-gated).
+pub fn ipc_recv(mut k: Kernel, pid: u64) -> Option<IpcMessage> fails { KernelError } {
+    require_cap(k, pid, .IpcRecv, "*")?
+    let found = k.ipc_queue.len()
+    for i in 0..k.ipc_queue.len() {
+        if k.ipc_queue[i].to_pid == pid {
+            found = i
+            break
+        }
+    }
+    if found >= k.ipc_queue.len() { return .None }
+    let msg = k.ipc_queue[found].clone()
+    let rest: Vec<IpcMessage> = []
+    for i in 0..k.ipc_queue.len() {
+        if i != found { rest.push(k.ipc_queue[i].clone()) }
+    }
+    k.ipc_queue = rest
+    .Some(msg)
+}
