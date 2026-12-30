@@ -92,9 +92,16 @@ if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then
 fi
 EOF
 
-# Install Pure-Blood hemos binary + session launcher + SSD installer
+# Install Pure-Blood hemos CLI + unified GPU desktop suite (hemos-ui -> launcher, bar, hub)
 mkdir -p "$STAGE_DIR/airootfs/usr/local/bin" "$STAGE_DIR/airootfs/usr/share/wayland-sessions"
 install -Dm755 "$HEMOS_BIN" "$STAGE_DIR/airootfs/usr/local/bin/hemos"
+if [ -x "$ROOT_DIR/hemos-ui" ]; then
+  install -Dm755 "$ROOT_DIR/hemos-ui" "$STAGE_DIR/airootfs/usr/local/bin/hemos-ui"
+  printf '#!/usr/bin/env sh\nexec /usr/local/bin/hemos-ui launcher "$@"\n' > "$STAGE_DIR/airootfs/usr/local/bin/hemos-launcher"
+  printf '#!/usr/bin/env sh\nexec /usr/local/bin/hemos-ui bar "$@"\n' > "$STAGE_DIR/airootfs/usr/local/bin/hemos-bar"
+  printf '#!/usr/bin/env sh\nexec /usr/local/bin/hemos-ui hub "$@"\n' > "$STAGE_DIR/airootfs/usr/local/bin/hemos-hub"
+  chmod 755 "$STAGE_DIR/airootfs/usr/local/bin/hemos-launcher" "$STAGE_DIR/airootfs/usr/local/bin/hemos-bar" "$STAGE_DIR/airootfs/usr/local/bin/hemos-hub"
+fi
 install -Dm755 "$ISO_SRC/airootfs/usr/local/bin/hemos-session" "$STAGE_DIR/airootfs/usr/local/bin/hemos-session"
 install -Dm755 "$ISO_SRC/airootfs/usr/local/bin/hemos-install" "$STAGE_DIR/airootfs/usr/local/bin/hemos-install"
 install -Dm644 "$ISO_SRC/airootfs/usr/share/wayland-sessions/hemos.desktop" "$STAGE_DIR/airootfs/usr/share/wayland-sessions/hemos.desktop"

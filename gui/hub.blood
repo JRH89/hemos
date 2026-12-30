@@ -1,0 +1,240 @@
+namespace hemos_gui
+
+@derive(Copy, Eq)
+priv enum HubMsg {
+    Refresh
+    SetTheme { idx: u64 }
+    ExportMcp
+    OpenLauncher
+    OpenTerminal
+    Quit
+}
+
+priv struct HubState {
+    mem_used: str
+    load: str
+    uptime: str
+    battery: str
+    theme: str
+    agents_line: str
+    mcp_line: str
+    notice: str
+}
+
+priv fn bin_ok(name: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("which")
+    cmd.args.push(name.clone())
+    let res: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    res.is_some()
+}
+
+priv fn refresh_hub(mut s: HubState) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let mem = read_txt("/proc/meminfo")
+    let up = read_txt("/proc/uptime")
+    let bat0 = read_txt("/sys/class/power_supply/BAT0/capacity")
+    let bat = if bat0.is_empty() { read_txt("/sys/class/power_supply/BAT1/capacity") } else { bat0 }
+    let m = hemos.parse_host_metrics(mem, up, bat)
+    s.mem_used = "${m.mem_used_mb} / ${m.mem_total_mb} MiB (${m.mem_pct}%)"
+    let load_raw = read_txt("/proc/loadavg").trim()
+    let ltoks = load_raw.split(" ")
+    s.load = if ltoks.len() > 0 && !ltoks[0].is_empty() { ltoks[0].clone() } else { "0.00" }
+    s.uptime = "${m.uptime_mins / 60}h ${m.uptime_mins % 60}m"
+    s.battery = if m.has_battery { "${m.battery_pct}%" } else { "AC Power" }
+
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    let th = read_txt(std.path.join(home, ".config/hemos/theme")).trim()
+    s.theme = if th.is_empty() { "obsidian" } else { th }
+
+    let ag_list: Vec<str> = ["agy", "codex", "claude", "ollama", "blood"]
+    let found_ag: Vec<str> = []
+    for a in ag_list {
+        if bin_ok(a) { found_ag.push("✓ $a") }
+    }
+    s.agents_line = if found_ag.is_empty() { "(none detected)" } else { std.text.join(found_ag, "   ") }
+
+    let mcp_list: Vec<str> = ["hemos", "lancet", "vein", "serum", "ekg", "aorta", "coagulate", "plasma"]
+    let found_mcp: Vec<str> = []
+    for mc in mcp_list {
+        if bin_ok(mc) { found_mcp.push("✓ $mc") }
+    }
+    s.mcp_line = "${found_mcp.len()}/8 online · ${std.text.join(found_mcp, "  ")}"
+}
+
+priv fn draw_hub(s: HubState, mut v: ui.View<HubMsg>) {
+    let bg = ui.Color.srgb(17, 19, 27, 1.0)
+    let card_bg = ui.Color.srgb(24, 27, 39, 1.0)
+    let btn_bg = ui.Color.srgb(32, 36, 52, 1.0)
+    let btn_hover = ui.Color.srgb(44, 49, 70, 1.0)
+    let border = ui.Color.srgb(45, 50, 70, 1.0)
+    let accent = ui.Color.srgb(217, 72, 95, 1.0)
+    let green = ui.Color.srgb(74, 222, 128, 1.0)
+    let cyan = ui.Color.srgb(56, 189, 248, 1.0)
+    let text_main = ui.Color.srgb(234, 237, 247, 1.0)
+    let text_muted = ui.Color.srgb(130, 138, 162, 1.0)
+
+    let root_st = v.style(ui.Style {
+        bg: .Some(bg)
+        border: .Some(border)
+        border_w: 1.0
+        pad: ui.Insets { left: 24.0, top: 22.0, right: 24.0, bottom: 20.0, specified: true }
+    })
+    let title_st = v.style(ui.Style { color: .Some(accent), font: ui.Font { size_pt: 20.0, face: 4u8 } })
+    let sub_st = v.style(ui.Style { color: .Some(text_muted), font: ui.Font { size_pt: 12.0 } })
+    let card_st = v.style(ui.Style {
+        bg: .Some(card_bg)
+        border: .Some(border)
+        border_w: 1.0
+        radius: 10.0
+        squircle: true
+        pad: ui.Insets { left: 14.0, top: 12.0, right: 14.0, bottom: 12.0, specified: true }
+    })
+    let k_st = v.style(ui.Style { color: .Some(text_muted), font: ui.Font { size_pt: 10.5 } })
+    let v_st = v.style(ui.Style { color: .Some(text_main), font: ui.Font { size_pt: 15.0, face: 4u8 } })
+    let green_st = v.style(ui.Style { color: .Some(green), font: ui.Font { size_pt: 12.5 } })
+    let cyan_st = v.style(ui.Style { color: .Some(cyan), font: ui.Font { size_pt: 12.0 } })
+    let btn_st = v.style(ui.Style {
+        bg: .Some(btn_bg)
+        hover_bg: .Some(btn_hover)
+        border: .Some(border)
+        border_w: 1.0
+        radius: 8.0
+        color: .Some(text_main)
+        pad: ui.Insets { left: 14.0, top: 8.0, right: 14.0, bottom: 8.0, specified: true }
+        font: ui.Font { size_pt: 12.0 }
+    })
+    let btn_active_st = v.style(ui.Style {
+        bg: .Some(accent)
+        hover_bg: .Some(accent)
+        radius: 8.0
+        color: .Some(ui.Color.srgb(255, 255, 255, 1.0))
+        pad: ui.Insets { left: 14.0, top: 8.0, right: 14.0, bottom: 8.0, specified: true }
+        font: ui.Font { size_pt: 12.0, face: 4u8 }
+    })
+
+    let no_mod = ui.Mods {}
+    v.key(.Escape, no_mod, .Quit)
+
+    v.col("hub_root", ui.Box { style: root_st, w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
+        // Header
+        v.row("hdr", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.col("hdr_l", ui.Box { w: .Hug, h: .Hug, gap: 2.0 }) { mut v =>
+                v.text("t1", "hemOS Control Center", title_st)
+                v.text("t2", "Pure-Blood GPU Desktop · Zero AUR · Zero Electron · No Ambient Root", sub_st)
+            }
+            v.row("hdr_r", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+                v.row("b_app", ui.Box { style: btn_st, w: .Hug, h: .Hug }) { mut v =>
+                    v.on_click(.OpenLauncher)
+                    v.text("ba", "Apps", btn_st)
+                }
+                v.row("b_term", ui.Box { style: btn_st, w: .Hug, h: .Hug }) { mut v =>
+                    v.on_click(.OpenTerminal)
+                    v.text("bt", "Terminal", btn_st)
+                }
+            }
+        }
+
+        // 4 live telemetry cards
+        let cols4: Vec<ui.GridTrack> = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
+        v.grid("metrics", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }, cols4.view_of()) { mut v =>
+            v.col("c_mem", ui.Box { style: card_st, w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                v.text("k1", "MEMORY", k_st)
+                v.text("v1", s.mem_used, v_st)
+            }
+            v.col("c_load", ui.Box { style: card_st, w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                v.text("k2", "CPU LOAD", k_st)
+                v.text("v2", s.load, v_st)
+            }
+            v.col("c_up", ui.Box { style: card_st, w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                v.text("k3", "UPTIME", k_st)
+                v.text("v3", s.uptime, v_st)
+            }
+            v.col("c_bat", ui.Box { style: card_st, w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                v.text("k4", "POWER", k_st)
+                v.text("v4", s.battery, v_st)
+            }
+        }
+
+        // Unified Theme Switcher
+        v.col("th_card", ui.Box { style: card_st, w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+            v.text("tk", "UNIFIED OS THEME (Hyprland + Sway + Ghostty + Foot + Neovim + tmux)", k_st)
+            v.row("th_row", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                let names: Vec<str> = ["obsidian", "dusk", "paper", "nord"]
+                let i: u64 = 0
+                while i < names.len() {
+                    let st = if names[i] == s.theme { btn_active_st } else { btn_st }
+                    v.row("th_$i", ui.Box { style: st, w: .Hug, h: .Hug }) { mut v =>
+                        v.on_click(.SetTheme { idx: i })
+                        v.text("thl_$i", names[i], st)
+                    }
+                    i += 1
+                }
+            }
+        }
+
+        // AI & MCP Hub
+        v.col("ai_card", ui.Box { style: card_st, w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+            v.text("ak1", "AI CODING AGENTS ON HOST", k_st)
+            v.text("av1", s.agents_line, green_st)
+            v.text("ak2", "BLOOD DEVTOOLS MCP SERVERS", k_st)
+            v.text("av2", s.mcp_line, cyan_st)
+            v.row("ai_btns", ui.Box { w: .Hug, h: .Hug, gap: 10.0 }) { mut v =>
+                v.row("b_exp", ui.Box { style: btn_active_st, w: .Hug, h: .Hug }) { mut v =>
+                    v.on_click(.ExportMcp)
+                    v.text("be", "Export ~/.config/hemos/mcp.json", btn_active_st)
+                }
+                v.row("b_ref", ui.Box { style: btn_st, w: .Hug, h: .Hug }) { mut v =>
+                    v.on_click(.Refresh)
+                    v.text("br", "Refresh", btn_st)
+                }
+            }
+            if !s.notice.is_empty() {
+                v.text("note", s.notice, green_st)
+            }
+        }
+    }
+}
+
+pub fn run_hub_gui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    let state = HubState {
+        mem_used: "--"
+        load: "--"
+        uptime: "--"
+        battery: "--"
+        theme: "obsidian"
+        agents_line: ""
+        mcp_line: ""
+        notice: ""
+    }
+    refresh_hub(mut state)
+
+    ui.app.run(
+        "hemOS Hub",
+        860.0,
+        520.0,
+        move state,
+        draw_hub,
+        { mut s, move msg, mut cmds =>
+            match move msg {
+                .Quit => cmds.quit()
+                .Refresh => { refresh_hub(mut s); s.notice = "✓ Refreshed host telemetry" }
+                .OpenLauncher => spawn_detached("hemos-launcher")
+                .OpenTerminal => spawn_detached("ghostty --config-file=~/.config/hemos/ghostty.conf")
+                .SetTheme { idx } => {
+                    let names: Vec<str> = ["obsidian", "dusk", "paper", "nord"]
+                    if idx < names.len() {
+                        let name = names[idx]
+                        let _ = run_sh_out("hemos theme $name")
+                        refresh_hub(mut s)
+                        s.notice = "✓ Applied '$name' across Hyprland, Sway, Ghostty, Neovim & tmux"
+                    }
+                }
+                .ExportMcp => {
+                    let home = std.sys.Env.var("HOME") ?? "/tmp"
+                    let p = std.path.join(home, ".config/hemos/mcp.json")
+                    let _ = run_sh_out("hemos ai mcp-config > '$p'")
+                    s.notice = "✓ Exported MCP hub config -> $p"
+                }
+            }
+        }
+    )
+}

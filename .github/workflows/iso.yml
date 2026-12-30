@@ -10,11 +10,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Blood & build native hemos binary
+      - name: Install Blood & build native hemos CLI + GPU desktop suite
         run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev libgl-dev libegl-dev libfontconfig-dev
           curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh | sh
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
           "$HOME/.blood/bin/blood" build hemos_cli.main -o hemos
+          "$HOME/.blood/bin/blood" build hemos_gui.main -o hemos-ui
 
       - name: Build bootable hemOS ISO inside Arch Linux container
         run: |

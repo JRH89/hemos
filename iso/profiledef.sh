@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # hemOS v0.2.0 — Minimal Zero-Bloat ArchISO Profile
 iso_name="hemos"
-iso_label="HEMOS_0_5_0"
+iso_label="HEMOS_0_6_0"
 iso_publisher="hemOS Project <https://github.com/JRH89/hemos>"
-iso_application="hemOS — Keyboard-First Dev & AI-Native Blood Desktop OS"
-iso_version="0.5.0"
+iso_application="hemOS — Pure-Blood GPU Desktop OS (Zero AUR, Zero Electron)"
+iso_version="0.6.0"
 install_dir="hemos"
 buildmodes=('iso')
 bootmodes=('bios.syslinux' 'uefi.systemd-boot')

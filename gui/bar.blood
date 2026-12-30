@@ -1,0 +1,233 @@
+namespace hemos_gui
+
+@derive(Copy, Eq)
+priv enum BarMsg {
+    Tick
+    OpenLauncher
+    OpenHub
+    SwitchWs { ws: u64 }
+    CycleTheme
+    Quit
+}
+
+priv struct BarState {
+    active_ws: u64
+    mem_text: str
+    load_text: str
+    bat_text: str
+    theme_name: str
+    clock_text: str
+    started: bool
+}
+
+priv fn read_txt(path: str) -> str needs { std.sys.Fs } {
+    (try std.sys.Fs.read_text(path)).ok() ?? ""
+}
+
+priv fn run_sh_out(script: str) -> str needs { std.sys.Process } {
+    let sh = std.sys.command("sh")
+    sh.args.push("-c")
+    sh.args.push(script.clone())
+    let res: Option<std.sys.Output> = try std.sys.Process.run(sh)
+    match res {
+        .Some(o) => o.stdout.trim()
+        .None => ""
+    }
+}
+
+priv fn spawn_detached(cmd_str: str) needs { std.sys.Process } {
+    let sh = std.sys.command("sh")
+    sh.args.push("-c")
+    sh.args.push("nohup $cmd_str >/dev/null 2>&1 &")
+    let res: Option<std.sys.Output> = try std.sys.Process.run(sh)
+    if res.is_none() { return }
+}
+
+priv fn refresh_bar(mut s: BarState) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let mem = read_txt("/proc/meminfo")
+    let up = read_txt("/proc/uptime")
+    let bat0 = read_txt("/sys/class/power_supply/BAT0/capacity")
+    let bat = if bat0.is_empty() { read_txt("/sys/class/power_supply/BAT1/capacity") } else { bat0 }
+    let m = hemos.parse_host_metrics(mem, up, bat)
+    s.mem_text = "RAM ${m.mem_pct}%"
+    let load_raw = read_txt("/proc/loadavg").trim()
+    let ltoks = load_raw.split(" ")
+    s.load_text = if ltoks.len() > 0 && !ltoks[0].is_empty() { "CPU ${ltoks[0]}" } else { "CPU 0.0" }
+    s.bat_text = if m.has_battery { "BAT ${m.battery_pct}%" } else { "AC" }
+
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    let th = read_txt(std.path.join(home, ".config/hemos/theme")).trim()
+    s.theme_name = if th.is_empty() { "obsidian" } else { th }
+
+    let clk = run_sh_out("date '+%a %d %b · %H:%M'")
+    s.clock_text = if clk.is_empty() { "--:--" } else { clk }
+
+    // Detect active Hyprland workspace if running under Hyprland
+    if std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+        let ws_s = run_sh_out("hyprctl activeworkspace -j 2>/dev/null | sed -n 's/.*\"id\": *\\([0-9]*\\).*/\\1/p' | head -n 1")
+        let parsed = std.num.parse_u64(ws_s) ?? 0
+        if parsed >= 1 && parsed <= 5 { s.active_ws = parsed }
+    }
+}
+
+priv fn draw_bar(s: BarState, mut v: ui.View<BarMsg>) {
+    let bg = ui.Color.srgb(14, 15, 22, 1.0)
+    let pill_bg = ui.Color.srgb(24, 26, 38, 1.0)
+    let pill_hover = ui.Color.srgb(36, 40, 56, 1.0)
+    let border = ui.Color.srgb(42, 46, 66, 1.0)
+    let accent = ui.Color.srgb(217, 72, 95, 1.0)
+    let green = ui.Color.srgb(74, 222, 128, 1.0)
+    let text_main = ui.Color.srgb(232, 235, 245, 1.0)
+    let text_muted = ui.Color.srgb(130, 138, 162, 1.0)
+
+    let root_st = v.style(ui.Style {
+        bg: .Some(bg)
+        border: .Some(border)
+        border_w: 1.0
+        pad: ui.Insets { left: 12.0, top: 4.0, right: 12.0, bottom: 4.0, specified: true }
+    })
+    let brand_st = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(44, 22, 30, 1.0))
+        hover_bg: .Some(ui.Color.srgb(68, 28, 40, 1.0))
+        border: .Some(accent)
+        border_w: 1.0
+        radius: 99.0
+        color: .Some(accent)
+        pad: ui.Insets { left: 10.0, top: 3.0, right: 10.0, bottom: 3.0, specified: true }
+        font: ui.Font { size_pt: 11.5, face: 4u8 }
+    })
+    let ws_st = v.style(ui.Style {
+        bg: .Some(pill_bg)
+        hover_bg: .Some(pill_hover)
+        radius: 99.0
+        color: .Some(text_muted)
+        pad: ui.Insets { left: 9.0, top: 3.0, right: 9.0, bottom: 3.0, specified: true }
+        font: ui.Font { size_pt: 11.0 }
+    })
+    let ws_active_st = v.style(ui.Style {
+        bg: .Some(accent)
+        hover_bg: .Some(accent)
+        radius: 99.0
+        color: .Some(ui.Color.srgb(255, 255, 255, 1.0))
+        pad: ui.Insets { left: 11.0, top: 3.0, right: 11.0, bottom: 3.0, specified: true }
+        font: ui.Font { size_pt: 11.0, face: 4u8 }
+    })
+    let clock_st = v.style(ui.Style {
+        color: .Some(text_main)
+        font: ui.Font { size_pt: 11.5, face: 3u8 }
+    })
+    let chip_st = v.style(ui.Style {
+        bg: .Some(pill_bg)
+        hover_bg: .Some(pill_hover)
+        border: .Some(border)
+        border_w: 1.0
+        radius: 99.0
+        color: .Some(text_muted)
+        pad: ui.Insets { left: 9.0, top: 3.0, right: 9.0, bottom: 3.0, specified: true }
+        font: ui.Font { size_pt: 11.0 }
+    })
+    let ai_st = v.style(ui.Style {
+        bg: .Some(ui.Color.srgb(18, 40, 30, 1.0))
+        hover_bg: .Some(ui.Color.srgb(24, 58, 42, 1.0))
+        border: .Some(green)
+        border_w: 1.0
+        radius: 99.0
+        color: .Some(green)
+        pad: ui.Insets { left: 10.0, top: 3.0, right: 10.0, bottom: 3.0, specified: true }
+        font: ui.Font { size_pt: 11.0, face: 4u8 }
+    })
+
+    let no_mod = ui.Mods {}
+    v.key(.Escape, no_mod, .Quit)
+
+    v.row("bar_root", ui.Box { style: root_st, w: .Fill, h: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
+        // Left: hemOS launcher trigger + workspaces 1..5
+        v.row("bar_left", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            v.row("btn_menu", ui.Box { style: brand_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                v.on_click(.OpenLauncher)
+                v.text("lbl_menu", "hemOS", brand_st)
+            }
+            let ws: u64 = 1
+            while ws <= 5 {
+                let st = if ws == s.active_ws { ws_active_st } else { ws_st }
+                v.row("ws_$ws", ui.Box { style: st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                    v.on_click(.SwitchWs { ws })
+                    v.text("wsl_$ws", "$ws", st)
+                }
+                ws += 1
+            }
+        }
+
+        // Center: clock
+        v.text("bar_clk", s.clock_text, clock_st)
+
+        // Right: AI Hub + RAM + CPU + Theme + Battery
+        v.row("bar_right", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            v.row("btn_ai", ui.Box { style: ai_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                v.on_click(.OpenHub)
+                v.text("lbl_ai", "AI · MCP", ai_st)
+            }
+            v.row("ch_mem", ui.Box { style: chip_st, w: .Hug, h: .Hug }) { mut v =>
+                v.text("tm", s.mem_text, chip_st)
+            }
+            v.row("ch_cpu", ui.Box { style: chip_st, w: .Hug, h: .Hug }) { mut v =>
+                v.text("tc", s.load_text, chip_st)
+            }
+            v.row("ch_th", ui.Box { style: chip_st, w: .Hug, h: .Hug }) { mut v =>
+                v.on_click(.CycleTheme)
+                v.text("tt", s.theme_name, chip_st)
+            }
+            v.row("ch_bat", ui.Box { style: chip_st, w: .Hug, h: .Hug }) { mut v =>
+                v.text("tb", s.bat_text, chip_st)
+            }
+        }
+    }
+}
+
+pub fn run_bar_gui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    let state = BarState {
+        active_ws: 1
+        mem_text: "RAM --%"
+        load_text: "CPU --"
+        bat_text: "BAT --%"
+        theme_name: "obsidian"
+        clock_text: "--:--"
+        started: false
+    }
+    refresh_bar(mut state)
+
+    ui.app.run(
+        "hemOS Bar",
+        1260.0,
+        38.0,
+        move state,
+        draw_bar,
+        { mut s, move msg, mut cmds =>
+            if !s.started {
+                s.started = true
+                cmds.after(std.time.Duration { ns: 2000000000i64 }, .Tick)
+            }
+            match move msg {
+                .Quit => cmds.quit()
+                .Tick => {
+                    refresh_bar(mut s)
+                    cmds.after(std.time.Duration { ns: 2000000000i64 }, .Tick)
+                }
+                .OpenLauncher => spawn_detached("hemos-launcher")
+                .OpenHub => spawn_detached("hemos-hub")
+                .CycleTheme => {
+                    let _ = run_sh_out("hemos theme next")
+                    refresh_bar(mut s)
+                }
+                .SwitchWs { ws } => {
+                    s.active_ws = ws
+                    if std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+                        spawn_detached("hyprctl dispatch workspace $ws")
+                    } else if std.sys.Env.var("SWAYSOCK").is_some() {
+                        spawn_detached("swaymsg workspace number $ws")
+                    }
+                }
+            }
+        }
+    )
+}

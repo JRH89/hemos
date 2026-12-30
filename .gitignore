@@ -1,6 +1,10 @@
 /hemos
+/hemos-ui
 /hemos-launcher
+/hemos-bar
+/hemos-hub
 boot/build/
+out/
 *.iso
 *.elf
 *.o
