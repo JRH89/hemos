@@ -92,14 +92,21 @@ if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then
 fi
 EOF
 
-# Install Pure-Blood hemos CLI + unified GPU desktop suite (hemos-ui -> launcher, bar, hub)
-mkdir -p "$STAGE_DIR/airootfs/usr/local/bin" "$STAGE_DIR/airootfs/usr/share/wayland-sessions"
+# Install Pure-Blood hemos CLI + unified GPU desktop suite (hemos-ui -> launcher, bar, hub) + wgpu-native
+mkdir -p "$STAGE_DIR/airootfs/usr/local/bin" "$STAGE_DIR/airootfs/usr/local/lib" "$STAGE_DIR/airootfs/etc/ld.so.conf.d" "$STAGE_DIR/airootfs/usr/share/wayland-sessions" "$STAGE_DIR/airootfs/usr/share/hemos"
 install -Dm755 "$HEMOS_BIN" "$STAGE_DIR/airootfs/usr/local/bin/hemos"
+if [ -f "$ROOT_DIR/libwgpu_native.so" ]; then
+  install -Dm755 "$ROOT_DIR/libwgpu_native.so" "$STAGE_DIR/airootfs/usr/local/lib/libwgpu_native.so"
+  echo "/usr/local/lib" > "$STAGE_DIR/airootfs/etc/ld.so.conf.d/hemos.conf"
+fi
+if [ -f "$ISO_SRC/airootfs/usr/share/hemos/wallpaper.png" ]; then
+  install -Dm644 "$ISO_SRC/airootfs/usr/share/hemos/wallpaper.png" "$STAGE_DIR/airootfs/usr/share/hemos/wallpaper.png"
+fi
 if [ -x "$ROOT_DIR/hemos-ui" ]; then
   install -Dm755 "$ROOT_DIR/hemos-ui" "$STAGE_DIR/airootfs/usr/local/bin/hemos-ui"
-  printf '#!/usr/bin/env sh\nexec /usr/local/bin/hemos-ui launcher "$@"\n' > "$STAGE_DIR/airootfs/usr/local/bin/hemos-launcher"
-  printf '#!/usr/bin/env sh\nexec /usr/local/bin/hemos-ui bar "$@"\n' > "$STAGE_DIR/airootfs/usr/local/bin/hemos-bar"
-  printf '#!/usr/bin/env sh\nexec /usr/local/bin/hemos-ui hub "$@"\n' > "$STAGE_DIR/airootfs/usr/local/bin/hemos-hub"
+  printf '#!/usr/bin/env sh\nexport LD_LIBRARY_PATH="/usr/local/lib:${LD_LIBRARY_PATH:-}"\nexec /usr/local/bin/hemos-ui launcher "$@"\n' > "$STAGE_DIR/airootfs/usr/local/bin/hemos-launcher"
+  printf '#!/usr/bin/env sh\nexport LD_LIBRARY_PATH="/usr/local/lib:${LD_LIBRARY_PATH:-}"\nexec /usr/local/bin/hemos-ui bar "$@"\n' > "$STAGE_DIR/airootfs/usr/local/bin/hemos-bar"
+  printf '#!/usr/bin/env sh\nexport LD_LIBRARY_PATH="/usr/local/lib:${LD_LIBRARY_PATH:-}"\nexec /usr/local/bin/hemos-ui hub "$@"\n' > "$STAGE_DIR/airootfs/usr/local/bin/hemos-hub"
   chmod 755 "$STAGE_DIR/airootfs/usr/local/bin/hemos-launcher" "$STAGE_DIR/airootfs/usr/local/bin/hemos-bar" "$STAGE_DIR/airootfs/usr/local/bin/hemos-hub"
 fi
 install -Dm755 "$ISO_SRC/airootfs/usr/local/bin/hemos-session" "$STAGE_DIR/airootfs/usr/local/bin/hemos-session"

@@ -197,6 +197,7 @@ pub fn generate_hyprland_config(t: DesktopTheme, term_cmd: str) -> str {
     out.push_str("    misc = { disable_hyprland_logo = true, force_default_wallpaper = 0 },\n")
     out.push_str("})\n\n")
     out.push_str("hl.on(\"hyprland.start\", function()\n")
+    out.push_str("    hl.exec_cmd(\"swaybg -c ${p.bg} -i /usr/share/hemos/wallpaper.png -m fill\")\n")
     out.push_str("    hl.exec_cmd(\"hemos-bar\")\n")
     out.push_str("    hl.exec_cmd(term .. \" -e sh -c 'hemos status; echo; exec bash'\")\n")
     out.push_str("end)\n\n")

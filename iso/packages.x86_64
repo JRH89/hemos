@@ -25,13 +25,16 @@ wireplumber
 seatd
 hyprland
 sway
+swaybg
 foot
 ghostty
+chromium
 bubblewrap
 ttf-jetbrains-mono
 mesa
 vulkan-intel
 vulkan-radeon
+vulkan-swrast
 neovim
 tmux
 git
