@@ -9,11 +9,6 @@ export QT_QPA_PLATFORM=wayland
 # Ensure ~/.config/hemos/{hyprland.lua,sway.conf,ghostty.conf,foot.ini,tmux.conf,nvim-theme.lua} exist
 hemos init-session >/dev/null 2>&1 || true
 
-# Open a welcome terminal automatically in Sway fallback mode
-if ! grep -q "hemos-welcome" "${HOME}/.config/hemos/sway.conf" 2>/dev/null; then
-  printf '\n# Auto-open sleek terminal on boot\nexec foot -c ~/.config/hemos/foot.ini -e sh -c "hemos status; echo; exec bash" # hemos-welcome\n' >> "${HOME}/.config/hemos/sway.conf"
-fi
-
 if [ -e /dev/dri/renderD128 ]; then
   if command -v start-hyprland >/dev/null 2>&1; then
     exec start-hyprland -- -c "${HOME}/.config/hemos/hyprland.lua"

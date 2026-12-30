@@ -18,6 +18,7 @@ priv struct BarState {
     theme_name: str
     clock_text: str
     started: bool
+    pending: Option<BarMsg>
 }
 
 priv fn read_txt(path: str) -> str needs { std.sys.Fs } {
@@ -59,10 +60,9 @@ priv fn refresh_bar(mut s: BarState) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
     let th = read_txt(std.path.join(home, ".config/hemos/theme")).trim()
     s.theme_name = if th.is_empty() { "obsidian" } else { th }
 
-    let clk = run_sh_out("date '+%a %d %b · %H:%M'")
+    let clk = run_sh_out("date '+%a %d %b  %H:%M'")
     s.clock_text = if clk.is_empty() { "--:--" } else { clk }
 
-    // Detect active Hyprland workspace if running under Hyprland
     if std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
         let ws_s = run_sh_out("hyprctl activeworkspace -j 2>/dev/null | sed -n 's/.*\"id\": *\\([0-9]*\\).*/\\1/p' | head -n 1")
         let parsed = std.num.parse_u64(ws_s) ?? 0
@@ -71,82 +71,75 @@ priv fn refresh_bar(mut s: BarState) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
 }
 
 priv fn draw_bar(s: BarState, mut v: ui.View<BarMsg>) {
-    let bg = ui.Color.srgb(14, 15, 22, 1.0)
-    let pill_bg = ui.Color.srgb(24, 26, 38, 1.0)
-    let pill_hover = ui.Color.srgb(36, 40, 56, 1.0)
-    let border = ui.Color.srgb(42, 46, 66, 1.0)
+    let bg = ui.Color.srgb(12, 14, 21, 0.96)
+    let hover = ui.Color.srgb(26, 30, 44, 1.0)
+    let hairline = ui.Color.srgb(30, 35, 50, 1.0)
     let accent = ui.Color.srgb(217, 72, 95, 1.0)
+    let accent_soft = ui.Color.srgb(42, 22, 30, 1.0)
     let green = ui.Color.srgb(74, 222, 128, 1.0)
     let text_main = ui.Color.srgb(232, 235, 245, 1.0)
-    let text_muted = ui.Color.srgb(130, 138, 162, 1.0)
+    let text_muted = ui.Color.srgb(138, 146, 170, 1.0)
+    let text_dim = ui.Color.srgb(76, 84, 106, 1.0)
 
     let root_st = v.style(ui.Style {
         bg: .Some(bg)
-        border: .Some(border)
+        border: .Some(hairline)
         border_w: 1.0
-        pad: ui.Insets { left: 12.0, top: 4.0, right: 12.0, bottom: 4.0, specified: true }
+        pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 0.0, specified: true }
     })
     let brand_st = v.style(ui.Style {
-        bg: .Some(ui.Color.srgb(44, 22, 30, 1.0))
-        hover_bg: .Some(ui.Color.srgb(68, 28, 40, 1.0))
-        border: .Some(accent)
-        border_w: 1.0
-        radius: 99.0
+        hover_bg: .Some(accent_soft)
+        radius: 6.0
         color: .Some(accent)
-        pad: ui.Insets { left: 10.0, top: 3.0, right: 10.0, bottom: 3.0, specified: true }
-        font: ui.Font { size_pt: 11.5, face: 4u8 }
+        pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0, specified: true }
+        font: ui.Font { size_pt: 12.0, face: 4u8 }
     })
     let ws_st = v.style(ui.Style {
-        bg: .Some(pill_bg)
-        hover_bg: .Some(pill_hover)
-        radius: 99.0
-        color: .Some(text_muted)
-        pad: ui.Insets { left: 9.0, top: 3.0, right: 9.0, bottom: 3.0, specified: true }
-        font: ui.Font { size_pt: 11.0 }
+        hover_bg: .Some(hover)
+        radius: 6.0
+        color: .Some(text_dim)
+        pad: ui.Insets { left: 8.0, top: 3.0, right: 8.0, bottom: 3.0, specified: true }
+        font: ui.Font { size_pt: 12.0 }
     })
     let ws_active_st = v.style(ui.Style {
-        bg: .Some(accent)
-        hover_bg: .Some(accent)
-        radius: 99.0
-        color: .Some(ui.Color.srgb(255, 255, 255, 1.0))
-        pad: ui.Insets { left: 11.0, top: 3.0, right: 11.0, bottom: 3.0, specified: true }
-        font: ui.Font { size_pt: 11.0, face: 4u8 }
+        bg: .Some(accent_soft)
+        hover_bg: .Some(accent_soft)
+        radius: 6.0
+        color: .Some(text_main)
+        pad: ui.Insets { left: 9.0, top: 3.0, right: 9.0, bottom: 3.0, specified: true }
+        font: ui.Font { size_pt: 12.0, face: 4u8 }
+    })
+    let sep_st = v.style(ui.Style {
+        color: .Some(hairline)
+        font: ui.Font { size_pt: 12.0 }
     })
     let clock_st = v.style(ui.Style {
         color: .Some(text_main)
-        font: ui.Font { size_pt: 11.5, face: 3u8 }
+        font: ui.Font { size_pt: 12.0, face: 3u8 }
     })
-    let chip_st = v.style(ui.Style {
-        bg: .Some(pill_bg)
-        hover_bg: .Some(pill_hover)
-        border: .Some(border)
-        border_w: 1.0
-        radius: 99.0
+    let item_st = v.style(ui.Style {
+        hover_bg: .Some(hover)
+        radius: 6.0
         color: .Some(text_muted)
-        pad: ui.Insets { left: 9.0, top: 3.0, right: 9.0, bottom: 3.0, specified: true }
-        font: ui.Font { size_pt: 11.0 }
+        pad: ui.Insets { left: 8.0, top: 3.0, right: 8.0, bottom: 3.0, specified: true }
+        font: ui.Font { size_pt: 11.5 }
     })
     let ai_st = v.style(ui.Style {
-        bg: .Some(ui.Color.srgb(18, 40, 30, 1.0))
-        hover_bg: .Some(ui.Color.srgb(24, 58, 42, 1.0))
-        border: .Some(green)
-        border_w: 1.0
-        radius: 99.0
+        hover_bg: .Some(ui.Color.srgb(18, 40, 30, 1.0))
+        radius: 6.0
         color: .Some(green)
-        pad: ui.Insets { left: 10.0, top: 3.0, right: 10.0, bottom: 3.0, specified: true }
-        font: ui.Font { size_pt: 11.0, face: 4u8 }
+        pad: ui.Insets { left: 8.0, top: 3.0, right: 8.0, bottom: 3.0, specified: true }
+        font: ui.Font { size_pt: 11.5, face: 4u8 }
     })
 
-    let no_mod = ui.Mods {}
-    v.key(.Escape, no_mod, .Quit)
-
     v.row("bar_root", ui.Box { style: root_st, w: .Fill, h: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-        // Left: hemOS launcher trigger + workspaces 1..5
-        v.row("bar_left", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        // Left: hemOS launcher trigger + clean workspaces 1..5
+        v.row("bar_left", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
             v.row("btn_menu", ui.Box { style: brand_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
                 v.on_click(.OpenLauncher)
                 v.text("lbl_menu", "hemOS", brand_st)
             }
+            v.text("sep_l", "|", sep_st)
             let ws: u64 = 1
             while ws <= 5 {
                 let st = if ws == s.active_ws { ws_active_st } else { ws_st }
@@ -158,48 +151,161 @@ priv fn draw_bar(s: BarState, mut v: ui.View<BarMsg>) {
             }
         }
 
-        // Center: clock
+        // Center: crisp date & time
         v.text("bar_clk", s.clock_text, clock_st)
 
-        // Right: AI Hub + RAM + CPU + Theme + Battery
+        // Right: clean flat indicators (AI Hub, RAM, CPU, theme, power)
         v.row("bar_right", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
             v.row("btn_ai", ui.Box { style: ai_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
                 v.on_click(.OpenHub)
-                v.text("lbl_ai", "AI · MCP", ai_st)
+                v.text("lbl_ai", "AI", ai_st)
             }
-            v.row("ch_mem", ui.Box { style: chip_st, w: .Hug, h: .Hug }) { mut v =>
-                v.text("tm", s.mem_text, chip_st)
+            v.text("sep_1", "·", sep_st)
+            v.row("ch_mem", ui.Box { style: item_st, w: .Hug, h: .Hug }) { mut v =>
+                v.text("tm", s.mem_text, item_st)
             }
-            v.row("ch_cpu", ui.Box { style: chip_st, w: .Hug, h: .Hug }) { mut v =>
-                v.text("tc", s.load_text, chip_st)
+            v.row("ch_cpu", ui.Box { style: item_st, w: .Hug, h: .Hug }) { mut v =>
+                v.text("tc", s.load_text, item_st)
             }
-            v.row("ch_th", ui.Box { style: chip_st, w: .Hug, h: .Hug }) { mut v =>
+            v.text("sep_2", "·", sep_st)
+            v.row("ch_th", ui.Box { style: item_st, w: .Hug, h: .Hug }) { mut v =>
                 v.on_click(.CycleTheme)
-                v.text("tt", s.theme_name, chip_st)
+                v.text("tt", s.theme_name, item_st)
             }
-            v.row("ch_bat", ui.Box { style: chip_st, w: .Hug, h: .Hug }) { mut v =>
-                v.text("tb", s.bat_text, chip_st)
+            v.row("ch_bat", ui.Box { style: item_st, w: .Hug, h: .Hug }) { mut v =>
+                v.text("tb", s.bat_text, item_st)
             }
         }
     }
 }
 
-pub fn run_bar_gui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+priv fn handle_bar_msg(mut s: BarState, move msg: BarMsg, mut cmds: ui.Cmds<BarMsg>) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match move msg {
+        .Quit => cmds.quit()
+        .Tick => {
+            refresh_bar(mut s)
+            cmds.after(std.time.Duration { ns: 2000000000i64 }, .Tick)
+        }
+        .OpenLauncher => spawn_detached("hemos-launcher")
+        .OpenHub => spawn_detached("hemos-hub")
+        .CycleTheme => {
+            let _ = run_sh_out("hemos theme next")
+            refresh_bar(mut s)
+        }
+        .SwitchWs { ws } => {
+            s.active_ws = ws
+            if std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+                spawn_detached("hyprctl dispatch workspace $ws")
+            } else if std.sys.Env.var("SWAYSOCK").is_some() {
+                spawn_detached("swaymsg workspace number $ws")
+            }
+        }
+    }
+}
+
+priv fn has_headless_flag() -> bool needs { std.sys.Env } {
+    for a in std.os.args() {
+        if a == "--headless-render" { return true }
+    }
+    false
+}
+
+priv fn run_bar_layer(mut state: BarState) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.WaylandHost } {
+    let win = ui.Window.open_layer(
+        1920.0,
+        34.0,
+        "hemOS Bar",
+        .Dark,
+        .FloatingPanel { focus: .NoKey },
+        ui.WaylandOptions {
+            layer: .Some(.Top)
+            bottom: .Some(0)
+            left: .Some(0)
+            right: .Some(0)
+            exclusive_zone: 34
+            keyboard: .None
+        }
+    )
+    if !win.is_open() { return 2u8 }
+    defer win.close()
+
+    let scene = ui.Scene.open<BarMsg>(512, 1920.0, 34.0)
+    let text = ui.OutlineText {}
+    let evs = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let tick_count: u64 = 0
+
+    let _ = scene.step_host_with(state, mut win, draw_bar)
+    while !scene.quit {
+        let alive = win.poll_inputs_with(
+            1000,
+            mut evs.items.slice_mut(0, 64),
+            mut scene,
+            mut state,
+            text,
+            draw_bar,
+            { mut s, move msg, move cmds =>
+                let c = move cmds
+                match move msg {
+                    .Quit => c.quit()
+                    other => s.pending = .Some(other)
+                }
+                c
+            }
+        )
+        if !alive { break }
+        if state.pending is .Some(act) {
+            state.pending = .None
+            match act {
+                .OpenLauncher => spawn_detached("hemos-launcher")
+                .OpenHub => spawn_detached("hemos-hub")
+                .CycleTheme => {
+                    let _ = run_sh_out("hemos theme next")
+                    refresh_bar(mut state)
+                }
+                .SwitchWs { ws } => {
+                    state.active_ws = ws
+                    if std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+                        spawn_detached("hyprctl dispatch workspace $ws")
+                    } else if std.sys.Env.var("SWAYSOCK").is_some() {
+                        spawn_detached("swaymsg workspace number $ws")
+                    }
+                }
+                .Tick => refresh_bar(mut state)
+                .Quit => break
+            }
+        }
+        tick_count += 1
+        if tick_count >= 2 {
+            tick_count = 0
+            refresh_bar(mut state)
+        }
+        let _ = scene.step_host_with(state, mut win, draw_bar)
+    }
+    0u8
+}
+
+pub fn run_bar_gui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.WaylandHost } {
     let state = BarState {
         active_ws: 1
         mem_text: "RAM --%"
         load_text: "CPU --"
-        bat_text: "BAT --%"
+        bat_text: "AC"
         theme_name: "obsidian"
         clock_text: "--:--"
         started: false
+        pending: .None
     }
     refresh_bar(mut state)
 
+    // In live Wayland compositors (Hyprland/Sway), anchor edge-to-edge via zwlr_layer_shell_v1
+    if !has_headless_flag() && std.sys.Env.var("WAYLAND_DISPLAY").is_some() {
+        return run_bar_layer(mut state)
+    }
+
     ui.app.run(
         "hemOS Bar",
-        1260.0,
-        38.0,
+        1920.0,
+        34.0,
         move state,
         draw_bar,
         { mut s, move msg, mut cmds =>
@@ -207,27 +313,7 @@ pub fn run_bar_gui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.
                 s.started = true
                 cmds.after(std.time.Duration { ns: 2000000000i64 }, .Tick)
             }
-            match move msg {
-                .Quit => cmds.quit()
-                .Tick => {
-                    refresh_bar(mut s)
-                    cmds.after(std.time.Duration { ns: 2000000000i64 }, .Tick)
-                }
-                .OpenLauncher => spawn_detached("hemos-launcher")
-                .OpenHub => spawn_detached("hemos-hub")
-                .CycleTheme => {
-                    let _ = run_sh_out("hemos theme next")
-                    refresh_bar(mut s)
-                }
-                .SwitchWs { ws } => {
-                    s.active_ws = ws
-                    if std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-                        spawn_detached("hyprctl dispatch workspace $ws")
-                    } else if std.sys.Env.var("SWAYSOCK").is_some() {
-                        spawn_detached("swaymsg workspace number $ws")
-                    }
-                }
-            }
+            handle_bar_msg(mut s, move msg, mut cmds)
         }
     )
 }
