@@ -20,6 +20,7 @@ jobs:
       - name: Test, check, lint & build hemOS
         run: |
           blood --version
+          blood pkg update
           blood test
           blood check
           blood lint
