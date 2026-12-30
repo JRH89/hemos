@@ -1,6 +1,6 @@
 # hemOS
 
-**Coherent Capability Microkernel OS in Pure [Blood](https://github.com/anomalyco/blood)** — zero ambient root, 4 KiB physical page frame allocator with deterministic zero-leak PID reclamation, Plan-9 `/sys/*` structured JSON VFS, capability-gated typed IPC, dual-target pure Blood `caps: []` microkernel + bare-metal `x86-64` QEMU boot, interactive shell, and JSON-RPC 2.0 MCP server in a `479 KB` native binary with zero external dependencies.
+hemOS develops an Arch-based Linux desktop with its own Wayland compositor and native Blood apps. The repository also contains an experimental [Blood](https://github.com/anomalyco/blood) capability microkernel, its standalone CLI, and a separate bare-metal QEMU boot target.
 
 [![CI](https://github.com/JRH89/hemos/actions/workflows/ci.yml/badge.svg)](https://github.com/JRH89/hemos/actions/workflows/ci.yml)
 [![Release](https://github.com/JRH89/hemos/actions/workflows/release.yml/badge.svg)](https://github.com/JRH89/hemos/actions/workflows/release.yml)
@@ -8,17 +8,17 @@
 [![Bare-Metal QEMU](https://img.shields.io/badge/bare--metal-x86--64%20QEMU-22d3ee.svg)](boot/Makefile)
 [![License: MIT](https://img.shields.io/badge/license-MIT-dc2626.svg)](LICENSE)
 
-🌐 **Live Interactive Site & Kernel Shell Simulator:** https://jrh89.github.io/hemos/ · 🖥️ **Live Tiling Desktop Compositor:** https://jrh89.github.io/hemos/desktop.html
+🌐 **Live Interactive Site & Kernel Shell Simulator:** https://jrh89.github.io/hemos/ · 🖥️ **Linux Desktop Guide:** https://jrh89.github.io/hemos/desktop.html
 
 ## Demo
 
 <div align="center">
   <img src="docs/assets/hemos-preview.gif" alt="hemOS v0.1.0 Demo" width="840">
   <br>
-  <sub>Full 1080p launch video with audio: <a href="docs/assets/hemos-demo.mp4"><code>docs/assets/hemos-demo.mp4</code></a> · Interactive Live Kernel Shell: <a href="https://jrh89.github.io/hemos/">jrh89.github.io/hemos</a> · Live Tiling Desktop: <a href="https://jrh89.github.io/hemos/desktop.html">jrh89.github.io/hemos/desktop.html</a></sub>
+  <sub>Full 1080p launch video with audio: <a href="docs/assets/hemos-demo.mp4"><code>docs/assets/hemos-demo.mp4</code></a> · Kernel Shell Simulator: <a href="https://jrh89.github.io/hemos/">jrh89.github.io/hemos</a> · Linux Desktop Guide: <a href="https://jrh89.github.io/hemos/desktop.html">jrh89.github.io/hemos/desktop.html</a></sub>
 </div>
 
-## Why hemOS?
+## Experimental Blood kernel
 
 - **Zero Ambient Root:** No UID 0, no setuid, no `sudo`. Every spawned task starts with **0 ambient capabilities**. Syscalls require an explicit, scoped, unforgeable token (`fs.read(/etc)`, `ipc.send(*)`, etc.), and `revoke <CAP_ID>` immediately cascade-revokes all delegated children.
 - **4 KiB Physical Frame Allocator with Zero-Leak PID Reclamation:** A deterministic `256 × 4 KiB` (`1024 KiB`) page frame bitmap tracks every physical frame by owner PID. Killing a task deterministically reclaims all owned pages (`0 leaked frames`) and revokes its capability tokens.
@@ -26,7 +26,7 @@
 - **Typed Capability-Gated IPC:** Processes communicate exclusively through topic-tagged IPC messages (`ipc send <PID> <TOPIC> <MSG>` / `ipc recv [PID]`) guarded by `ipc.send` and `ipc.recv` capabilities — zero shared mutable state.
 - **Dual-Target Pure Blood `caps: []` + Real Bare-Metal x86-64 QEMU Boot:** The root Blood microkernel (`kernel.blood`, `vfs.blood`, `shell.blood`, `types.blood`) requires `caps: []` (zero host ambient capabilities), while `boot/` compiles a freestanding Multiboot1 ELF (`build/hemos.elf`) that boots directly under `qemu-system-x86_64` over COM1 serial and VGA.
 
-## Quick Install
+## Install the standalone CLI
 
 ### Standalone CLI via `bloodbank`
 
@@ -34,7 +34,7 @@
 bloodbank install hemos
 ```
 
-### Prebuilt Binary (`install.sh` — Linux x86_64 / Linux arm64 / macOS arm64)
+### Latest public prebuilt CLI (Linux x86_64)
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/JRH89/hemos/main/install.sh | sh
@@ -51,40 +51,43 @@ blood pkg add github:JRH89/hemos@v0.1.0
 ```sh
 git clone https://github.com/JRH89/hemos.git
 cd hemos
-blood test && blood check && blood lint && blood build cli -o hemos
+blood test && blood check && blood lint && blood build hemos_cli.main -o hemos
 ```
 
-## Linux + Pure-Blood Desktop OS (`v0.2.0`)
+## Linux desktop
 
-`hemOS` runs **directly on top of the Linux kernel** so every real Linux app (Ghostty, Chromium, VS Code, Steam, Wi-Fi, GPU, PipeWire) works natively, while the entire desktop userland — status bar, app launcher, theme engine, session config, and capability sandbox — is **one coherent, zero-bloat Blood binary** (0 Electron, 0 bash script soup):
+The features below describe the current local native-desktop preview. The public source and GitHub Actions ISO artifacts are still on the earlier desktop implementation.
 
-```sh
-# 1. Check host readiness (sway, ghostty/foot, bwrap, /dev/kvm, mkarchiso)
-hemos doctor
+The desktop ISO uses the Linux kernel and a password-protected account with sudo. The hemOS session runs `hemos-compositor` on Arch Linux. hemOS owns window placement, focus, workspaces, and the desktop shortcuts. The compositor uses wlroots for Wayland, graphics, and input. The current tiling layout uses the primary display. The bar, launcher, Hub, Files, Text Editor, Calculator, Images, and PDF Viewer are native Blood windows. Images uses Blood's image package. PDF Viewer renders pages with Arch's Poppler tools.
 
-# 2. Generate zero-bloat ~/.config/hemos/{theme,sway.conf,foot.ini}
-hemos init-session
+| Action | Shortcut |
+|---|---|
+| Launcher | Super+Space |
+| Terminal | Super+Enter |
+| Files | Super+E |
+| Chromium | Super+B |
+| Hub | Super+A |
+| Switch workspace | Super+1 through Super+5, or click a number in the bar |
+| Move focused window | Super+Shift+1 through Super+Shift+5 |
+| Focus adjacent tile | Super+H/J/K/L or hover over a tile |
+| Toggle floating for the focused window | Super+V |
+| Close focused window | Super+Q |
 
-# 3. Live Linux host status & native swaybar/i3bar JSON status stream
-hemos status
-hemos bar --once
+Open **Hub** to choose a palette and its wallpaper. **Choose wallpaper** shows the built-in collection, with a preview and **Set as wallpaper**. Custom wallpapers are saved per theme. To use your own image, open it in **Images** and choose **Set as wallpaper**. Chromium picks up the selected palette when it starts through **Browser** or Super+B. Quit and reopen Chromium to apply a theme change to an existing session. Click the bar clock to view the local calendar. Text Editor is designed for small UTF-8 documents. Neovim and tmux ship with starter configs for longer editing and shell sessions.
 
-# 4. Scan & fuzzy-launch installed Linux .desktop apps
-hemos apps ghostty
-hemos launch ghostty
+The bar opens quick settings for Wi-Fi, battery, output volume, and primary-display resolution. System packages and updates use Arch’s `pacman`. The ISO includes the compiled Blood desktop apps and hemOS CLI. The Blood compiler and Bloodbank CLI are separate installs.
 
-# 5. Switch calm palettes atomically (obsidian | dusk | paper | nord | next)
-hemos theme dusk
+Selecting text in a hemOS terminal copies it to the clipboard. Use Ctrl+Shift+V to paste into Foot.
 
-# 6. Run ANY real Linux binary inside a capability-scoped bubblewrap sandbox
-hemos run --cap fs.read:/home/docs --cap wayland --cap net -- chromium
+The native desktop ISO is a local development build. Public CLI archives appear under GitHub Releases. The ISO workflow builds the CLI and Blood UI, then packages the desktop on Arch. [ISO build workflow](.github/workflows/iso.yml)
 
-# 7. Start the sleek hemOS Wayland tiling session
-sway -c ~/.config/hemos/sway.conf
+Run `iso/run-vm.sh --live-only` to try a live image from `out/` without attaching the VM disk. The VM boots at 1920×1080 by default. Add `--fullscreen` to start fullscreen, and use `--resolution 2560x1600` to match a different display. Run `iso/run-vm.sh` to boot with the virtual disk attached. The disk installer is available as `sudo hemos-install` from a UEFI live session. After installation, shut down the guest and run `iso/run-vm.sh --disk-only` to boot the installed system.
 
-# 8. Build a bootable minimal ArchISO live image (requires archiso)
-./iso/build-iso.sh
-```
+On live boot, the **Welcome** screen offers **Try hemOS** and three install paths. Esc dismisses the screen. In the live session, run `hemos-app welcome` to reopen it.
+
+The installer offers **Quick** for the desktop, **Quick Developer** for the desktop plus Git, Neovim, tmux, SSH, and terminal utilities, or **Custom** for choosing extra packages. Each path creates a password-protected local account with sudo access.
+
+After login, open **Setup** from the Hub or the launcher. Select packages and review the pacman transaction in the terminal before approving it. Setup also saves Git identity and opens the interactive SSH key generator. Installing an editor or shell makes it available for use.
 
 ## Quickstart (Microkernel & Bare-Metal)
 

@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>hemOS v0.1.0 — Coherent Capability Microkernel OS in Pure Blood</title>
-  <meta name="description" content="Coherent capability-first microkernel OS written in Pure Blood. Zero ambient root, 4 KiB physical page frame allocator with zero-leak PID reclamation, Plan-9 /sys/* JSON VFS, typed IPC, dual-target Pure Blood caps: [] core + bare-metal x86-64 QEMU boot, interactive shell &amp; MCP server in 479 KB." />
-  <meta property="og:title" content="hemOS v0.1.0 — Coherent Capability Microkernel OS in Pure Blood" />
-  <meta property="og:description" content="Zero ambient root, 4 KiB page frame allocator, Plan-9 /sys/* JSON VFS, typed IPC, dual-target Pure Blood caps: [] microkernel + bare-metal x86-64 QEMU boot &amp; MCP server." />
+  <title>hemOS — Linux Desktop and Blood Kernel Research</title>
+  <meta name="description" content="hemOS is an Arch Linux desktop with its own Wayland compositor and Blood apps. Explore the separate experimental Blood kernel in the browser simulator." />
+  <meta property="og:title" content="hemOS — Linux Desktop and Blood Kernel Research" />
+  <meta property="og:description" content="Explore the hemOS Linux desktop and the experimental Blood kernel." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://jrh89.github.io/hemos/" />
   <meta property="og:image" content="https://jrh89.github.io/hemos/assets/social-preview.png" />
@@ -825,7 +825,7 @@
         hemOS
       </a>
       <div class="nav-links">
-        <a href="desktop.html">Desktop OS ↗</a>
+        <a href="desktop.html">Linux Desktop ↗</a>
         <a href="#simulator">Live Shell</a>
         <a href="#demo-video">Video</a>
         <a href="#features">Architecture</a>
@@ -833,7 +833,7 @@
         <a href="#install">Install</a>
       </div>
       <a class="nav-cta" href="https://github.com/JRH89/hemos" target="_blank" rel="noopener">
-        GitHub · v0.1.0 ↗
+        GitHub ↗
       </a>
     </div>
   </nav>
@@ -847,17 +847,17 @@
 
       <div class="eyebrow">
         <span class="pulse-dot"></span>
-        COHERENT CAPABILITY MICROKERNEL · PURE BLOOD CAPS: [] · X86-64 QEMU · 479 KB · 0 DEPS
+        ARCH LINUX DESKTOP · BLOOD KERNEL RESEARCH
       </div>
 
-      <h1>What if Linux were coherent,<br><span class="grad-crimson">capability-first, in Blood</span>?</h1>
+      <h1>hemOS <span class="grad-crimson">Desktop</span></h1>
       <p class="hero-sub">
-        <strong>hemOS v0.1.0</strong> is a dual-target capability microkernel OS written in pure Blood — <strong>0 ambient root</strong>, 4 KiB physical page frame allocator with zero-leak PID reclamation, Plan-9 <code>/sys/*</code> JSON VFS, typed IPC, real bare-metal <code>x86-64</code> QEMU boot, and a live MCP server.
+        The Linux desktop runs on Arch with a hemOS-owned Wayland compositor and native Blood apps. This site also hosts the browser simulator for the separate experimental Blood capability kernel.
       </p>
 
       <div class="hero-actions">
-        <a class="btn btn-primary" href="desktop.html">Launch hemOS Desktop →</a>
-        <a class="btn btn-ghost" href="#install">Install hemOS v0.1.0</a>
+        <a class="btn btn-primary" href="desktop.html">Read the Linux Desktop Guide →</a>
+        <a class="btn btn-ghost" href="#install">Install the standalone CLI</a>
         <a class="btn btn-ghost" href="#simulator">⌘ Try Live Kernel Shell</a>
         <a class="btn btn-ghost" href="#demo-video">▶ Watch 1080p Demo</a>
       </div>
@@ -1005,7 +1005,7 @@
 <pre><span style="color:var(--zinc500)"># Install standalone hemOS CLI + MCP server via bloodbank</span>
 bloodbank install hemos
 
-<span style="color:var(--zinc500)"># Or install prebuilt binary directly via install.sh (Linux x86_64 / arm64 / macOS arm64)</span>
+<span style="color:var(--zinc500)"># Or install latest prebuilt CLI via install.sh (Linux x86_64)</span>
 curl -fsSL https://raw.githubusercontent.com/JRH89/hemos/main/install.sh | sh
 
 <span style="color:var(--zinc500)"># Or add the pure caps: [] hemOS microkernel library to your Blood project</span>
@@ -1188,7 +1188,7 @@ make -C boot qemu</pre>
         ipcQueue: [],
         files: {
           '/etc/os-release': 'NAME="hemOS"\nVERSION="0.1.0"\nMODEL="capability-microkernel"\nLANG="Blood"\nAMBIENT_ROOT="none"\n',
-          '/etc/motd': 'Welcome to hemOS v0.1.0 — Coherent Capability Microkernel OS in Pure Blood.\n',
+          '/etc/motd': 'Welcome to hemOS — Linux Desktop and Blood Kernel Research.\n',
           '/home/readme.txt': 'Try: selftest, ps, mem, caps, cat /sys/procs, spawn worker, grant 4 fs.read /etc, revoke 19\n',
         },
         dmesg: [
