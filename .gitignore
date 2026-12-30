@@ -1,4 +1,5 @@
 /hemos
+/hemos-launcher
 boot/build/
 *.iso
 *.elf

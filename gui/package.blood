@@ -1,0 +1,10 @@
+Package {
+    name: "hemos_gui"
+    version: "0.6.0"
+    entry: "hemos_gui.main"
+    deps: [
+        Dep { name: "hemos" }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
+}

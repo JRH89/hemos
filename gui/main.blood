@@ -1,0 +1,330 @@
+namespace hemos_gui
+
+priv struct AppTile {
+    name: str
+    exec_cmd: str
+    badge: str
+    color_idx: u64
+}
+
+@derive(Eq)
+priv enum Msg {
+    QueryChanged { text: str }
+    Select { idx: u64 }
+    Launch { idx: u64 }
+    LaunchSelected
+    Move { delta: i64 }
+    Quit
+}
+
+priv struct LauncherState {
+    all: Vec<AppTile>
+    filtered: Vec<u64>
+    query: str
+    selected: u64
+    launch_cmd: str
+}
+
+priv fn make_badge(name: str) -> str {
+    let trimmed = name.trim()
+    let bytes = std.bytes.of_str(trimmed)
+    if bytes.is_empty() { return "?" }
+    let out = std.bytes.Bytes.with_capacity(2)
+    let first = bytes[0]
+    out.push_byte(if first >= 97 && first <= 122 { first - 32 } else { first })
+    // Prefer second word initial if available, else second char
+    let second_set = false
+    let i: u64 = 1
+    while i < bytes.len() {
+        if bytes[i - 1] == 32 && bytes[i] != 32 {
+            let b = bytes[i]
+            out.push_byte(if b >= 97 && b <= 122 { b - 32 } else { b })
+            second_set = true
+            break
+        }
+        i += 1
+    }
+    if !second_set && bytes.len() >= 2 {
+        let b = bytes[1]
+        out.push_byte(if b >= 97 && b <= 122 { b - 32 } else { b })
+    }
+    out.to_str() ?? "?"
+}
+
+priv fn hash_name(s: str) -> u64 {
+    let bytes = std.bytes.of_str(s)
+    let h: u64 = 5381
+    for b in bytes {
+        h = (h * 33 + b.to_u64()) % 65536
+    }
+    h
+}
+
+priv fn badge_color(idx: u64) -> ui.Color {
+    let m = idx % 6
+    if m == 0 { return ui.Color.srgb(217, 72, 95, 1.0) }   // hemOS crimson
+    if m == 1 { return ui.Color.srgb(99, 102, 241, 1.0) }  // indigo
+    if m == 2 { return ui.Color.srgb(56, 189, 248, 1.0) }  // sky cyan
+    if m == 3 { return ui.Color.srgb(74, 222, 128, 1.0) }  // emerald
+    if m == 4 { return ui.Color.srgb(245, 158, 11, 1.0) }  // amber
+    ui.Color.srgb(168, 85, 247, 1.0)                       // violet
+}
+
+priv fn scan_dir(dir: str, mut out: Vec<AppTile>) needs { std.sys.Fs } {
+    let entries = (try std.sys.Fs.list(dir)).ok() ?? []
+    for e in entries {
+        if !e.name.ends_with(".desktop") { continue }
+        let full = std.path.join(dir, e.name)
+        let txt = (try std.sys.Fs.read_text(full)).ok() ?? ""
+        if hemos.parse_desktop_entry(txt) is .Some(app) {
+            let nm = app.name.clone()
+            out.push(AppTile {
+                name: nm.clone()
+                exec_cmd: app.exec.clone()
+                badge: make_badge(nm)
+                color_idx: hash_name(nm)
+            })
+        }
+    }
+}
+
+priv fn load_apps() -> Vec<AppTile> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<AppTile> = [
+        AppTile { name: "hemOS AI Hub", exec_cmd: "ghostty -e hemos hub", badge: "AI", color_idx: 0 }
+        AppTile { name: "Next Theme", exec_cmd: "hemos theme next", badge: "TH", color_idx: 5 }
+        AppTile { name: "hemOS Shell", exec_cmd: "ghostty -e hemos", badge: "OS", color_idx: 0 }
+    ]
+    scan_dir("/usr/share/applications", mut out)
+    let home = std.sys.Env.var("HOME") ?? ""
+    if !home.is_empty() {
+        scan_dir(std.path.join(home, ".local/share/applications"), mut out)
+    }
+    out
+}
+
+priv fn recompute_filter(mut s: LauncherState) {
+    let next: Vec<u64> = []
+    let i: u64 = 0
+    while i < s.all.len() {
+        let sc1 = hemos.fuzzy_score(s.query, s.all[i].name)
+        let sc2 = hemos.fuzzy_score(s.query, s.all[i].exec_cmd)
+        if sc1 > 0 || sc2 > 0 {
+            next.push(i)
+        }
+        i += 1
+    }
+    s.filtered = next
+    if s.filtered.is_empty() {
+        s.selected = 0
+    } else if s.selected >= s.filtered.len() {
+        s.selected = s.filtered.len() - 1
+    }
+}
+
+priv fn truncate_label(s: str, max_len: u64) -> str {
+    let bytes = std.bytes.of_str(s)
+    if bytes.len() <= max_len { return s.clone() }
+    let out = std.bytes.Bytes.with_capacity(max_len)
+    let lim = if max_len > 2 { max_len - 1 } else { max_len }
+    let i: u64 = 0
+    while i < lim && i < bytes.len() {
+        out.push_byte(bytes[i])
+        i += 1
+    }
+    out.push_str("…")
+    out.to_str() ?? s.clone()
+}
+
+priv fn draw_launcher(s: LauncherState, mut v: ui.View<Msg>) {
+    let bg_root = ui.Color.srgb(20, 22, 31, 1.0)
+    let bg_search = ui.Color.srgb(30, 33, 46, 1.0)
+    let bg_tile = ui.Color.srgb(26, 29, 41, 1.0)
+    let bg_hover = ui.Color.srgb(38, 42, 60, 1.0)
+    let bg_sel = ui.Color.srgb(44, 34, 48, 1.0)
+    let border_dim = ui.Color.srgb(48, 52, 72, 1.0)
+    let accent = ui.Color.srgb(217, 72, 95, 1.0)
+    let text_main = ui.Color.srgb(232, 235, 245, 1.0)
+    let text_muted = ui.Color.srgb(122, 130, 154, 1.0)
+
+    let root_st = v.style(ui.Style {
+        bg: .Some(bg_root)
+        border: .Some(border_dim)
+        border_w: 1.0
+        pad: ui.Insets { left: 22.0, top: 20.0, right: 22.0, bottom: 16.0, specified: true }
+    })
+    let search_st = v.style(ui.Style {
+        bg: .Some(bg_search)
+        border: .Some(border_dim)
+        border_w: 1.0
+        radius: 8.0
+        color: .Some(text_main)
+        pad: ui.Insets { left: 14.0, top: 8.0, right: 14.0, bottom: 8.0, specified: true }
+        font: ui.Font { size_pt: 15.0 }
+    })
+    let tile_st = v.style(ui.Style {
+        bg: .Some(bg_tile)
+        hover_bg: .Some(bg_hover)
+        border: .Some(border_dim)
+        border_w: 1.0
+        radius: 12.0
+        squircle: true
+        pad: ui.Insets { left: 8.0, top: 14.0, right: 8.0, bottom: 12.0, specified: true }
+    })
+    let tile_sel_st = v.style(ui.Style {
+        bg: .Some(bg_sel)
+        hover_bg: .Some(bg_sel)
+        border: .Some(accent)
+        border_w: 1.5
+        radius: 12.0
+        squircle: true
+        pad: ui.Insets { left: 8.0, top: 14.0, right: 8.0, bottom: 12.0, specified: true }
+    })
+    let label_st = v.style(ui.Style {
+        color: .Some(text_main)
+        font: ui.Font { size_pt: 12.0, align: .Center }
+        text_align: .Some(.Center)
+    })
+    let footer_st = v.style(ui.Style {
+        color: .Some(text_muted)
+        font: ui.Font { size_pt: 11.0 }
+    })
+    let brand_st = v.style(ui.Style {
+        color: .Some(accent)
+        font: ui.Font { size_pt: 11.5, face: 4u8 }
+    })
+
+    // Global keyboard navigation
+    let no_mod = ui.Mods {}
+    v.key(.Escape, no_mod, .Quit)
+    v.key(.Enter, no_mod, .LaunchSelected)
+    v.key(.Left, no_mod, .Move { delta: -1 })
+    v.key(.Right, no_mod, .Move { delta: 1 })
+    v.key(.Up, no_mod, .Move { delta: -6 })
+    v.key(.Down, no_mod, .Move { delta: 6 })
+
+    v.col("root", ui.Box { style: root_st, w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
+        // Search bar
+        v.field(
+            "search",
+            "Search apps...",
+            s.query,
+            ui.FieldSpec { w: .Fill, h: .Fixed { pt: 42.0 }, style: search_st },
+            { move next => Msg.QueryChanged { text: move next } }
+        )
+
+        // Scrollable 6-column app grid
+        let cols: Vec<ui.GridTrack> = [
+            .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 },
+            .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }
+        ]
+        v.scroll("apps_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.grid("apps_grid", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }, cols.view_of()) { mut v =>
+                let i: u64 = 0
+                while i < s.filtered.len() {
+                    let app = s.all[s.filtered[i]]
+                    let is_sel = i == s.selected
+                    let st = if is_sel { tile_sel_st } else { tile_st }
+                    let badge_bg = badge_color(app.color_idx)
+                    let icon_st = v.style(ui.Style {
+                        bg: .Some(badge_bg)
+                        radius: 14.0
+                        squircle: true
+                        color: .Some(ui.Color.srgb(255, 255, 255, 1.0))
+                        font: ui.Font { size_pt: 18.0, face: 4u8, align: .Center }
+                        text_align: .Some(.Center)
+                    })
+                    let tile_key = "app_$i"
+                    v.col(tile_key, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 108.0 }, gap: 10.0, align: .Center, justify: .Center }) { mut v =>
+                        v.on_click(.Launch { idx: i })
+                        v.col("ic_$i", ui.Box { style: icon_st, w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 48.0 }, align: .Center, justify: .Center }) { mut v =>
+                            v.text("bt_$i", app.badge, icon_st)
+                        }
+                        v.text("nm_$i", truncate_label(app.name, 14), label_st)
+                    }
+                    i += 1
+                }
+            }
+        }
+
+        // Minimal footer bar
+        v.row("footer", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
+            v.text("brand", "hemOS · Pure Blood GPU Launcher", brand_st)
+            v.text("meta", "${s.filtered.len()} apps · ←↑↓→ navigate · Enter launch · Esc close", footer_st)
+        }
+    }
+}
+
+priv fn on_event(mut s: LauncherState, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Quit => cmds.quit()
+        .QueryChanged { text } => {
+            s.query = move text
+            s.selected = 0
+            recompute_filter(mut s)
+        }
+        .Select { idx } => {
+            if idx < s.filtered.len() { s.selected = idx }
+        }
+        .Move { delta } => {
+            if s.filtered.is_empty() { return }
+            let cur = s.selected.to_i64()
+            let next = cur + delta
+            let max_i = (s.filtered.len() - 1).to_i64()
+            if next < 0 { s.selected = 0 }
+            else if next > max_i { s.selected = s.filtered.len() - 1 }
+            else { s.selected = next.to_u64() }
+        }
+        .Launch { idx } => {
+            if idx < s.filtered.len() {
+                s.launch_cmd = s.all[s.filtered[idx]].exec_cmd.clone()
+                cmds.quit()
+            }
+        }
+        .LaunchSelected => {
+            if !s.filtered.is_empty() && s.selected < s.filtered.len() {
+                s.launch_cmd = s.all[s.filtered[s.selected]].exec_cmd.clone()
+                cmds.quit()
+            }
+        }
+    }
+}
+
+priv fn run_gui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    let all = load_apps()
+    let state = LauncherState {
+        all
+        filtered: []
+        query: ""
+        selected: 0
+        launch_cmd: ""
+    }
+    recompute_filter(mut state)
+
+    // Use a shared box? Wait: ui.app.run moves state in; launch directly inside `on` via closure!
+    let rc = ui.app.run(
+        "hemOS Launcher",
+        920.0,
+        580.0,
+        move state,
+        draw_launcher,
+        { mut s, move msg, mut cmds =>
+            on_event(mut s, move msg, mut cmds)
+            if !s.launch_cmd.is_empty() {
+                let target = s.launch_cmd.clone()
+                s.launch_cmd = ""
+                let sh = std.sys.command("sh")
+                sh.args.push("-c")
+                sh.args.push("nohup $target >/dev/null 2>&1 &")
+                let res: Option<std.sys.Output> = try std.sys.Process.run(sh)
+                if res.is_none() { return }
+            }
+        }
+    )
+    rc
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        run_gui()
+    }
+}
