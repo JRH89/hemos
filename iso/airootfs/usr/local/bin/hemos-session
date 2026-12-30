@@ -1,28 +1,28 @@
 #!/usr/bin/env sh
-# hemOS Wayland Desktop Session Launcher (prefers Hyprland on real GPU, Sway+pixman in software VMs)
+# hemOS Wayland Desktop Session Launcher (uses start-hyprland + Lua on GPU, Sway+pixman on software)
 set -eu
 
-export XDG_CURRENT_DESKTOP=hemOS
 export XDG_SESSION_TYPE=wayland
 export MOZ_ENABLE_WAYLAND=1
 export QT_QPA_PLATFORM=wayland
 
-# Ensure ~/.config/hemos/{hyprland.conf,sway.conf,ghostty.conf,foot.ini,tmux.conf,nvim-theme.lua} exist
+# Ensure ~/.config/hemos/{hyprland.lua,sway.conf,ghostty.conf,foot.ini,tmux.conf,nvim-theme.lua} exist
 hemos init-session >/dev/null 2>&1 || true
 
-# Open a welcome terminal automatically on first launch so the desktop isn't an empty void
+# Open a welcome terminal automatically in Sway fallback mode
 if ! grep -q "hemos-welcome" "${HOME}/.config/hemos/sway.conf" 2>/dev/null; then
-  printf '\n# Auto-open sleek terminal on boot\nexec foot -c ~/.config/hemos/foot.ini -e sh -c "hemos status; echo; echo '\''hemOS Live: Super+Return terminal | Super+Space launcher | Super+A AI hub | Super+Q close | sudo hemos-install to install'\''; exec bash" # hemos-welcome\n' >> "${HOME}/.config/hemos/sway.conf"
+  printf '\n# Auto-open sleek terminal on boot\nexec foot -c ~/.config/hemos/foot.ini -e sh -c "hemos status; echo; exec bash" # hemos-welcome\n' >> "${HOME}/.config/hemos/sway.conf"
 fi
 
-# Software rendering fallback inside QEMU/VirtualBox VMs without 3D accel
-if [ ! -e /dev/dri/renderD128 ]; then
-  export WLR_RENDERER=pixman
-  export WLR_NO_HARDWARE_CURSORS=1
-  export LIBSEAT_BACKEND=logind
+if [ -e /dev/dri/renderD128 ]; then
+  if command -v start-hyprland >/dev/null 2>&1; then
+    exec start-hyprland -- -c "${HOME}/.config/hemos/hyprland.lua"
+  elif command -v Hyprland >/dev/null 2>&1; then
+    exec Hyprland -c "${HOME}/.config/hemos/hyprland.lua"
+  fi
 fi
 
-if command -v Hyprland >/dev/null 2>&1 && [ -e /dev/dri/renderD128 ]; then
-  exec Hyprland -c "${HOME}/.config/hemos/hyprland.conf"
-fi
+export WLR_RENDERER=pixman
+export WLR_NO_HARDWARE_CURSORS=1
+export LIBSEAT_BACKEND=logind
 exec sway --unsupported-gpu -c "${HOME}/.config/hemos/sway.conf"

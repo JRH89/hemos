@@ -129,7 +129,7 @@ test "linux desktop OS generates sway/foot configs, parses .desktop apps, teleme
     let sway = generate_sway_config(.Obsidian, "foot")
     assert(sway.contains("status_command hemos bar") && sway.contains("#d9485f"))
     let hypr = generate_hyprland_config(.Obsidian, "ghostty")
-    assert(hypr.contains("layout = dwindle") && hypr.contains("killactive"))
+    assert(hypr.contains("layout = \"dwindle\"") && hypr.contains("hl.dsp.window.close()"))
     let tm = generate_tmux_config(.Obsidian)
     assert(tm.contains("status-position top"))
     let nv = generate_nvim_theme(.Obsidian)

@@ -195,7 +195,7 @@ pub fn write_session_configs(th: hemos.DesktopTheme) -> u8 needs { std.sys.Env, 
 
     let p_theme = std.path.join(dir, "theme")
     let p_sway = std.path.join(dir, "sway.conf")
-    let p_hypr = std.path.join(dir, "hyprland.conf")
+    let p_hypr = std.path.join(dir, "hyprland.lua")
     let p_foot = std.path.join(dir, "foot.ini")
     let p_ghostty = std.path.join(dir, "ghostty.conf")
     let p_tmux = std.path.join(dir, "tmux.conf")
