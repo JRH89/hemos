@@ -20,6 +20,11 @@ file_permissions=(
   ["/home/hemos/.bashrc"]="1000:1000:644"
   ["/home/hemos/.bash_profile"]="1000:1000:644"
   ["/usr/local/bin/hemos"]="0:0:755"
+  ["/usr/local/bin/hemos-ui"]="0:0:755"
+  ["/usr/local/bin/hemos-launcher"]="0:0:755"
+  ["/usr/local/bin/hemos-bar"]="0:0:755"
+  ["/usr/local/bin/hemos-hub"]="0:0:755"
+  ["/usr/local/lib/libwgpu_native.so"]="0:0:755"
   ["/usr/local/bin/hemos-session"]="0:0:755"
   ["/usr/local/bin/hemos-install"]="0:0:755"
 )
