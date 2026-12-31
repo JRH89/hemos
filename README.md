@@ -1,6 +1,6 @@
 # hemOS
 
-hemOS develops an Arch-based Linux desktop with its own Wayland compositor and native Blood apps. The repository also contains an experimental [Blood](https://github.com/anomalyco/blood) capability microkernel, its standalone CLI, and a separate bare-metal QEMU boot target.
+hemOS is an Arch-based, developer-first Linux desktop with its own Wayland compositor and native Blood apps. The repository also contains an experimental [Blood](https://github.com/anomalyco/blood) capability microkernel, its standalone CLI, and a separate bare-metal QEMU boot target.
 
 [![CI](https://github.com/JRH89/hemos/actions/workflows/ci.yml/badge.svg)](https://github.com/JRH89/hemos/actions/workflows/ci.yml)
 [![Release](https://github.com/JRH89/hemos/actions/workflows/release.yml/badge.svg)](https://github.com/JRH89/hemos/actions/workflows/release.yml)
@@ -10,7 +10,7 @@ hemOS develops an Arch-based Linux desktop with its own Wayland compositor and n
 
 🌐 **Live Interactive Site & Kernel Shell Simulator:** https://jrh89.github.io/hemos/ · 🖥️ **Linux Desktop Guide:** https://jrh89.github.io/hemos/desktop.html
 
-## Demo
+## Experimental kernel demo
 
 <div align="center">
   <img src="docs/assets/hemos-preview.gif" alt="hemOS v0.1.0 Demo" width="840">
@@ -56,16 +56,21 @@ blood test && blood check && blood lint && blood build hemos_cli.main -o hemos
 
 ## Linux desktop
 
-The features below describe the current local native-desktop preview. The public source and GitHub Actions ISO artifacts are still on the earlier desktop implementation.
+The current development preview has a native tiling compositor, five workspaces, and a small set of built-in apps. The editor, icons, and workspace shortcuts shown here were tested in a live KVM session.
 
-The desktop ISO uses the Linux kernel and a password-protected account with sudo. The hemOS session runs `hemos-compositor` on Arch Linux. hemOS owns window placement, focus, workspaces, and the desktop shortcuts. The compositor uses wlroots for Wayland, graphics, and input. The current tiling layout uses the primary display. The bar, launcher, Hub, Files, Text Editor, Calculator, Images, and PDF Viewer are native Blood windows. Images uses Blood's image package. PDF Viewer renders pages with Arch's Poppler tools.
+![hemOS development preview showing the native launcher and bundled app icons](docs/assets/native-desktop-preview.webp)
+
+**Availability:** The latest live ISO is a local development build. The desktop source and Actions artifacts on this branch reflect an earlier implementation. Public releases provide the standalone CLI.
+
+The preview uses the Linux kernel. The disk installer creates a password-protected account with sudo. The hemOS session runs `hemos-compositor` on Arch Linux. hemOS owns window placement, focus, workspaces, and the desktop shortcuts. The compositor uses wlroots for Wayland, graphics, and input. The current tiling layout uses the primary display. The bar, launcher, Hub, Files, Text Editor, Calculator, Images, and PDF Viewer are native Blood windows. Images uses Blood's image package. PDF Viewer renders pages with Arch's Poppler tools.
 
 | Action | Shortcut |
 |---|---|
 | Launcher | Super+Space |
 | Terminal | Super+Enter |
 | Files | Super+E |
-| Chromium | Super+B |
+| Default browser | Super+B |
+| Default agent | Super+Shift+A |
 | Hub | Super+A |
 | Switch workspace | Super+1 through Super+5, or click a number in the bar |
 | Move focused window | Super+Shift+1 through Super+Shift+5 |
@@ -73,21 +78,39 @@ The desktop ISO uses the Linux kernel and a password-protected account with sudo
 | Toggle floating for the focused window | Super+V |
 | Close focused window | Super+Q |
 
-Open **Hub** to choose a palette and its wallpaper. **Choose wallpaper** shows the built-in collection, with a preview and **Set as wallpaper**. Custom wallpapers are saved per theme. To use your own image, open it in **Images** and choose **Set as wallpaper**. Chromium picks up the selected palette when it starts through **Browser** or Super+B. Quit and reopen Chromium to apply a theme change to an existing session. Click the bar clock to view the local calendar. Text Editor is designed for small UTF-8 documents. Neovim and tmux ship with starter configs for longer editing and shell sessions.
+Open **Hub** to choose a palette and its wallpaper. **Choose wallpaper** shows the built-in collection, with a preview and **Set as wallpaper**. Custom wallpapers are saved per theme. To use your own image, open it in **Images** and choose **Set as wallpaper**. When Chromium is the default browser, it picks up the selected palette when it starts through **Browser** or Super+B. Quit and reopen Chromium to apply a theme change to an existing session. Click the bar clock to view the local calendar. Text Editor is designed for small UTF-8 documents. Neovim and tmux ship with starter configs for longer editing and shell sessions.
 
-The bar opens quick settings for Wi-Fi, battery, output volume, and primary-display resolution. System packages and updates use Arch’s `pacman`. The ISO includes the compiled Blood desktop apps and hemOS CLI. The Blood compiler and Bloodbank CLI are separate installs.
+The bar opens quick settings for Wi-Fi, battery, output volume, and primary-display resolution. System packages and updates use Arch’s `pacman`. The ISO includes the compiled Blood desktop apps and hemOS CLI. Setup can install the Blood compiler and Bloodbank under your user account.
 
 Selecting text in a hemOS terminal copies it to the clipboard. Use Ctrl+Shift+V to paste into Foot.
 
-The native desktop ISO is a local development build. Public CLI archives appear under GitHub Releases. The ISO workflow builds the CLI and Blood UI, then packages the desktop on Arch. [ISO build workflow](.github/workflows/iso.yml)
+The [ISO build workflow](.github/workflows/iso.yml) builds the CLI and Blood UI, then packages the branch’s desktop implementation on Arch.
 
-Run `iso/run-vm.sh --live-only` to try a live image from `out/` without attaching the VM disk. The VM boots at 1920×1080 by default. Add `--fullscreen` to start fullscreen, and use `--resolution 2560x1600` to match a different display. Run `iso/run-vm.sh` to boot with the virtual disk attached. The disk installer is available as `sudo hemos-install` from a UEFI live session. After installation, shut down the guest and run `iso/run-vm.sh --disk-only` to boot the installed system.
+If you already have a live ISO, put it in `out/` and run `iso/run-vm.sh --live-only` to try it without attaching the VM disk. The VM boots at 1920×1080 by default. Add `--fullscreen` to start fullscreen, and use `--resolution 2560x1600` to match a different display. Run `iso/run-vm.sh` to boot with the virtual disk attached. The disk installer is available as `sudo hemos-install` from a UEFI live session. After installation, shut down the guest and run `iso/run-vm.sh --disk-only` to boot the installed system.
 
 On live boot, the **Welcome** screen offers **Try hemOS** and three install paths. Esc dismisses the screen. In the live session, run `hemos-app welcome` to reopen it.
 
 The installer offers **Quick** for the desktop, **Quick Developer** for the desktop plus Git, Neovim, tmux, SSH, and terminal utilities, or **Custom** for choosing extra packages. Each path creates a password-protected local account with sudo access.
 
-After login, open **Setup** from the Hub or the launcher. Select packages and review the pacman transaction in the terminal before approving it. Setup also saves Git identity and opens the interactive SSH key generator. Installing an editor or shell makes it available for use.
+The fresh-disk installer offers LUKS2 for the system and home partition. Choose a disk passphrase at install time and enter it at boot. The EFI partition contains the unencrypted boot files.
+
+Under **Setup → Defaults**, choose an editor, terminal, terminal shell, browser, and an installed AI agent. Select **Install Blood and Bloodbank** to add the verified toolchain and required build tools. Set a profile name to save your choices. Load a profile and apply it to make it active. Newly opened terminals use the selected shell, `EDITOR`, and `VISUAL`. Quick Developer starts with Neovim, Foot, and Bash.
+
+**GitHub backup** lets you explicitly save those managed defaults and profiles to an existing private repository. Restore imports profiles for review before applying them. Agent sign-in opens the selected agent’s own flow.
+
+**Files** keeps Home, Work, Projects, Documents, Images, Videos, and Trash in the sidebar. Use the breadcrumbs or Location to navigate, and double-click an item to open it. Right-click to rename, copy, cut, or move an item to Trash. Navigate to a destination and choose Paste to complete a copy or cut. Hidden files are off by default. Trash supports restoring selected items and requires confirmation for permanent deletion.
+
+Right-click the wallpaper to add or remove app shortcuts for the current space. Select a shortcut to move it earlier or later in the grid or give it a group name. Right-click the hemOS button on the bar to manage up to four shared pins. Built-in apps have their own icons in the launcher and shortcut surfaces.
+
+**Text Editor** edits a whole UTF-8 document at once. The toolbar includes New, Open, Save, Save As, Undo, Redo, and Find.
+
+**Packages** searches the local Arch index, shows installed matches, and opens a reviewed install, removal, or full system update. The transaction runs in the terminal. On installed desktops it uses a graphical sudo password prompt when authentication is needed.
+
+**Git & SSH** saves Git identity, generates an Ed25519 key, copies the public key, opens GitHub’s SSH settings, and tests GitHub authentication. Unlock the key for the current login with the SSH agent button. **Defaults** also offers a letter shortcut preset. Super+S, D, F, and W open the terminal, launcher, Files, and browser after restarting the desktop session.
+
+**Variables & Secrets** manages nonsecret user and project variables and stores explicitly scoped secrets in the desktop keyring. Ordinary user variables load in new terminal shells. For project variables, run `hemos-workspace env-run /absolute/project command`. To give one keyring secret to one command, run `hemos-workspace secret-run /absolute/project API_TOKEN command`. Use `user` as the scope for user-level secrets. Enter secret values only at the hidden prompt.
+
+GitHub backup includes the shortcut preset and can back up a single explicitly selected nonsecret project variable to the connected private repository. Project variables match by project folder name and variable name during restore. Existing local values take precedence.
 
 ## Quickstart (Microkernel & Bare-Metal)
 

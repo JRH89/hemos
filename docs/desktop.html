@@ -13,6 +13,7 @@
     h1 { font-size: clamp(2.2rem, 8vw, 4rem); line-height: 1.1; margin: 1em 0 0.4em; }
     h2 { font-size: 1.35rem; margin-top: 2em; }
     code { font-family: ui-monospace, monospace; }
+    img { display: block; width: 100%; height: auto; border-radius: 8px; }
     pre { background: #1b1e26; border: 1px solid #303540; padding: 14px; overflow-x: auto; }
   </style>
 </head>
@@ -26,8 +27,10 @@
     <h1>hemOS Desktop</h1>
     <p>hemOS is a keyboard-first desktop on Arch Linux. The hemOS Wayland compositor manages tiling, focus, workspaces, and wallpaper using wlroots. Blood powers the desktop bar, launcher, Hub, and built-in apps.</p>
 
+    <img src="assets/native-desktop-preview.webp" width="1280" height="720" alt="hemOS development preview with the launcher open over the desktop">
+
     <h2>Try the Linux desktop</h2>
-    <p>The features on this page describe the current local native-desktop preview. The public source and GitHub Actions ISO artifacts still contain the earlier desktop implementation. Public releases currently provide the standalone CLI.</p>
+    <p>The screenshot and features on this page describe the local development preview tested in KVM. The public source and GitHub Actions ISO artifacts reflect an earlier desktop implementation. Public releases provide the standalone CLI.</p>
     <p>With the ISO in <code>out/</code>, boot QEMU without attaching a disk:</p>
     <pre><code>./iso/run-vm.sh --live-only --fullscreen</code></pre>
     <p>Add <code>--resolution WIDTHxHEIGHT</code> to match a different display. Choose <strong>Try hemOS</strong> from the live Welcome screen. The <a href="https://github.com/JRH89/hemos#linux-desktop">README</a> documents the controls and installer.</p>
@@ -40,6 +43,13 @@
       <li><kbd>Super</kbd>+<kbd>1</kbd> through <kbd>5</kbd> switch workspaces.</li>
     </ul>
     <p>Hub includes built-in wallpapers and a preview picker. Chromium applies the selected palette at startup. The bar clock opens a local month view. Quick settings include Wi-Fi, battery, sound, and primary-display resolution. System packages use Arch’s <code>pacman</code>.</p>
+    <h2>Apps and workspace shortcuts</h2>
+    <p>Files has a sidebar, breadcrumbs, thumbnail previews, and Trash with restore and permanent-delete confirmation. Text Editor supports multiline editing, Find, undo and redo, and the Wayland clipboard.</p>
+    <p>Right-click the desktop to manage apps for the current workspace. Shortcuts can be grouped and reordered. Right-click <strong>hemOS</strong> on the bar to manage up to four pins shared by all workspaces.</p>
+    <h2>Developer setup</h2>
+    <p><strong>Setup → Packages</strong> searches the Arch package index and opens a transaction for installing packages, removing packages, or updating the system. <strong>Git &amp; SSH</strong> saves Git identity and manages the default SSH key. Quick Developer installs Git, Neovim, tmux, and terminal utilities.</p>
+    <p><strong>Variables &amp; Secrets</strong> manages plain variables for the user or a project. Save API tokens through the hidden keyring prompt, then use <code>hemos-workspace secret-run /absolute/project API_TOKEN command</code> to pass a token to one command.</p>
+    <p>Optional backup to a private GitHub repository covers developer profiles, the shortcut preset, and individual nonsecret project variables you select.</p>
   </main>
 </body>
 </html>
