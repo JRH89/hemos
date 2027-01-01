@@ -148,7 +148,7 @@ install -Dm644 "$ISO_SRC/airootfs/usr/share/wayland-sessions/hemos.desktop" "$ST
 install -Dm644 "$ISO_SRC/airootfs/usr/share/hemos/hemos-signing-key.asc" "$STAGE_DIR/airootfs/usr/share/hemos/hemos-signing-key.asc"
 
 # The live session uses its staged files. New installations register the same files with pacman.
-desktop_version="${HEMOS_DESKTOP_VERSION:-0.7.0}"
+desktop_version="${HEMOS_DESKTOP_VERSION:-0.7.1}"
 desktop_release="${HEMOS_DESKTOP_RELEASE:-$(date -u +%Y%m%d%H%M%S)}"
 # The exact package and version in the ISO are exported together for the signed feed.
 install -d "$OUT_DIR"
