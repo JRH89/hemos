@@ -163,7 +163,12 @@ details p{max-width:80ch;font-size:15px}
 .get li{display:flex;flex-direction:column;align-items:start;gap:8px}
 .get li h3{font-size:26px}
 .get li a{margin-top:auto;padding:10px 0;color:var(--accent);font-weight:650;text-underline-offset:4px}
-.cmd{display:flex;align-items:center;gap:14px;margin-top:38px;padding:10px 10px 10px 22px;border-radius:12px;background:var(--bg);border:1px solid var(--border)}
+.dl{display:flex;flex-wrap:wrap;align-items:center;gap:16px 26px;margin-bottom:clamp(40px,5vw,70px)}
+.dl .go{min-height:66px;padding:0 32px;font-size:clamp(18px,1.8vw,23px)}
+.dl span{color:var(--soft)}
+.dl span a{color:var(--text);text-underline-offset:4px}
+.vm{margin-top:44px}
+.cmd{display:flex;align-items:center;gap:14px;margin-top:14px;padding:10px 10px 10px 22px;border-radius:12px;background:var(--bg);border:1px solid var(--border)}
 .cmd code{flex:1;font-size:clamp(14px,1.7vw,22px);overflow-wrap:anywhere}
 .cmd button{min-height:46px;min-width:92px;padding:0 18px;border:0;border-radius:8px;background:var(--accent);color:var(--bg);font-weight:700}
 .lab{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:30px 8vw;align-items:end;padding-block:clamp(70px,8vw,130px)}

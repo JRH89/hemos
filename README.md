@@ -58,7 +58,7 @@ The current development preview has a native tiling compositor, five workspaces,
 
 ![hemOS development preview showing the native launcher and bundled app icons](docs/assets/native-desktop-preview.webp)
 
-**Availability** — The native desktop source is on `main`. The recording uses a locally built development ISO. Earlier Actions artifacts may differ. The standalone CLI release does not install the desktop.
+**Download** — [hemos-desktop-x86_64.iso](https://github.com/JRH89/hemos/releases/latest/download/hemos-desktop-x86_64.iso) is the whole OS (about 1.9 GB). Write it to a USB stick or boot it in a VM. Turn off Secure Boot first. The standalone CLI is a separate file and does not install the desktop.
 
 The preview uses the Linux kernel. The disk installer creates a password-protected account with sudo. The hemOS session runs `hemos-compositor` on Arch Linux. hemOS owns window placement, focus, workspaces, and the desktop shortcuts. The compositor uses wlroots for Wayland, graphics, and input. The current tiling layout uses the primary display. The bar, launcher, Hub, Files, Text Editor, Calculator, Images, and PDF Viewer are native Blood windows. Images uses Blood's image package. PDF Viewer renders pages with Arch's Poppler tools.
 

@@ -87,5 +87,12 @@ jobs:
             gh release create "$TAG" dist/hemos-*.tar.gz dist/SHA256SUMS.txt \
               --repo "$GITHUB_REPOSITORY" \
               --title "hemOS $TAG" \
-              --notes "Coherent capability microkernel OS written in pure Blood (std-only, 0 external deps) + bare-metal x86-64 QEMU boot target."
+              --notes-file .github/release-notes.md
           fi
+
+  desktop:
+    name: Build, boot-test & attach the desktop ISO
+    needs: [publish]
+    uses: ./.github/workflows/iso.yml
+    with:
+      tag: ${{ github.event.inputs.tag || github.ref_name }}

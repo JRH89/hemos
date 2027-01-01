@@ -84,12 +84,14 @@
 
     <section class="get" id="get">
       <div class="wrap">
-        <div class="head"><h2>Boot it tonight</h2><p>hemOS is a development preview, so you build the live ISO yourself. GitHub does the heavy lifting, and nothing touches your disk.</p></div>
+        <div class="head"><h2>Boot it tonight</h2><p>One file, the whole OS. Run it live from a USB stick or a virtual machine, and your disk stays as it is unless you choose to install.</p></div>
+        <div class="dl"><a class="go" href="https://github.com/JRH89/hemos/releases/latest/download/hemos-desktop-x86_64.iso">Download hemOS 0.7.0</a><span>About 1.9 GB, for 64-bit Intel and AMD PCs. <a href="https://github.com/JRH89/hemos/releases/latest">Checksum and release notes</a></span></div>
         <ol>
-          <li><h3>Build the ISO</h3><p>Fork the repo, enable Actions and run <strong>Build Bootable ISO</strong>.</p><a href="https://github.com/JRH89/hemos/actions/workflows/iso.yml">Open the workflow</a></li>
-          <li><h3>Drop it in</h3><p>Download the ISO artifact and extract it into <code>out/</code> in your checkout.</p><a href="https://github.com/JRH89/hemos">Get the source</a></li>
-          <li><h3>Boot it</h3><p>With QEMU and KVM installed, start the live session, then choose <strong>Try hemOS</strong>.</p><a href="desktop.html">Read the guide</a></li>
+          <li><h3>Download the ISO</h3><p>It’s a development preview, so back up your files before you install it for real.</p></li>
+          <li><h3>Write it to a USB stick</h3><p>Use balenaEtcher, or Rufus in DD mode. This erases the stick.</p></li>
+          <li><h3>Boot it</h3><p>Turn off Secure Boot, start from the stick and choose <strong>Try hemOS</strong>.</p><a href="desktop.html">Read the guide</a></li>
         </ol>
+        <p class="vm">Prefer a virtual machine? Put the ISO in <code>out/</code> in a checkout of the repo, then run:</p>
         <div class="cmd"><code>./iso/run-vm.sh --live-only --fullscreen</code><button type="button" id="copy">Copy</button></div>
       </div>
     </section>
