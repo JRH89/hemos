@@ -1,3 +1,11 @@
+## New in 0.7.2
+
+- Every app is redesigned with one shared look, in all seven themes.
+- The text editor has tabs, a full toolbar, line numbers, code coloring, and find and replace.
+- The image app can crop, rotate, flip, adjust, filter, draw and resize, with undo.
+- Files has thumbnails, a list view, multi-select, search, a right-click menu, and copy and paste for whole folders.
+- Screenshots work again. Before, they failed with "Screenshot failed".
+
 ## Download the desktop
 
 Get **hemos-desktop-x86_64.iso** below. It is the whole OS: the hemOS Wayland compositor, launcher, Hub, Files, Setup and the other built-in apps on Arch Linux.
