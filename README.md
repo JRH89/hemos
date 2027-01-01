@@ -8,15 +8,13 @@ hemOS is an Arch-based, developer-first Linux desktop with its own Wayland compo
 [![Bare-Metal QEMU](https://img.shields.io/badge/bare--metal-x86--64%20QEMU-22d3ee.svg)](boot/Makefile)
 [![License: MIT](https://img.shields.io/badge/license-MIT-dc2626.svg)](LICENSE)
 
-🌐 **Live Interactive Site & Kernel Shell Simulator:** https://jrh89.github.io/hemos/ · 🖥️ **Linux Desktop Guide:** https://jrh89.github.io/hemos/desktop.html
+[Explore the desktop](https://jrh89.github.io/hemos/#tour) · [Watch the 60-second recording](https://jrh89.github.io/hemos/#demo-video) · [Desktop guide](https://jrh89.github.io/hemos/desktop.html) · [Experimental kernel simulator](https://jrh89.github.io/hemos/kernel.html#simulator)
 
-## Experimental kernel demo
+## Desktop tour
 
-<div align="center">
-  <img src="docs/assets/hemos-preview.gif" alt="hemOS v0.1.0 Demo" width="840">
-  <br>
-  <sub>Full 1080p launch video with audio: <a href="docs/assets/hemos-demo.mp4"><code>docs/assets/hemos-demo.mp4</code></a> · Kernel Shell Simulator: <a href="https://jrh89.github.io/hemos/">jrh89.github.io/hemos</a> · Linux Desktop Guide: <a href="https://jrh89.github.io/hemos/desktop.html">jrh89.github.io/hemos/desktop.html</a></sub>
-</div>
+[![hemOS desktop recording showing the app launcher, tiled windows, workspaces, themes and Setup](docs/assets/hemos-preview.gif)](https://jrh89.github.io/hemos/#demo-video)
+
+Recorded in KVM from the hemOS 0.7.0 native live ISO. The animation is an excerpt. The [full 1080p video](docs/assets/hemos-demo.mp4) includes on-screen shortcuts.
 
 ## Experimental Blood kernel
 
@@ -60,7 +58,7 @@ The current development preview has a native tiling compositor, five workspaces,
 
 ![hemOS development preview showing the native launcher and bundled app icons](docs/assets/native-desktop-preview.webp)
 
-**Availability:** The latest live ISO is a local development build. The desktop source and Actions artifacts on this branch reflect an earlier implementation. Public releases provide the standalone CLI.
+**Availability** — The native desktop source is on `main`. The recording uses a locally built development ISO. Earlier Actions artifacts may differ. The standalone CLI release does not install the desktop.
 
 The preview uses the Linux kernel. The disk installer creates a password-protected account with sudo. The hemOS session runs `hemos-compositor` on Arch Linux. hemOS owns window placement, focus, workspaces, and the desktop shortcuts. The compositor uses wlroots for Wayland, graphics, and input. The current tiling layout uses the primary display. The bar, launcher, Hub, Files, Text Editor, Calculator, Images, and PDF Viewer are native Blood windows. Images uses Blood's image package. PDF Viewer renders pages with Arch's Poppler tools.
 
@@ -72,6 +70,7 @@ The preview uses the Linux kernel. The disk installer creates a password-protect
 | Default browser | Super+B |
 | Default agent | Super+Shift+A |
 | Hub | Super+A |
+| Cycle theme and wallpaper | Super+T |
 | Switch workspace | Super+1 through Super+5, or click a number in the bar |
 | Move focused window | Super+Shift+1 through Super+Shift+5 |
 | Focus adjacent tile | Super+H/J/K/L or hover over a tile |
@@ -100,7 +99,7 @@ Under **Setup → Defaults**, choose an editor, terminal, terminal shell, browse
 
 **Files** keeps Home, Work, Projects, Documents, Images, Videos, and Trash in the sidebar. Use the breadcrumbs or Location to navigate, and double-click an item to open it. Right-click to rename, copy, cut, or move an item to Trash. Navigate to a destination and choose Paste to complete a copy or cut. Hidden files are off by default. Trash supports restoring selected items and requires confirmation for permanent deletion.
 
-Right-click the wallpaper to add or remove app shortcuts for the current space. Select a shortcut to move it earlier or later in the grid or give it a group name. Right-click the hemOS button on the bar to manage up to four shared pins. Built-in apps have their own icons in the launcher and shortcut surfaces.
+Right-click the wallpaper to add or remove app shortcuts for the current space. Select a shortcut to move it earlier or later in the grid or give it a group name. Right-click the hemOS logo on the bar to manage up to four shared pins. Built-in apps have their own icons in the launcher and shortcut surfaces.
 
 Press **Print Screen** for a full screenshot or **Shift+Print Screen** to select a region. Captures are saved under Pictures/Screenshots and copied as PNG data to the clipboard. The capture notification opens Images for viewing and editing.
 

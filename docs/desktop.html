@@ -30,8 +30,8 @@
     <img src="assets/native-desktop-preview.webp" width="1280" height="720" alt="hemOS development preview with the launcher open over the desktop">
 
     <h2>Try the Linux desktop</h2>
-    <p>The screenshot and features on this page describe the local development preview tested in KVM. The public source and GitHub Actions ISO artifacts reflect an earlier desktop implementation. Public releases provide the standalone CLI.</p>
-    <p>With the ISO in <code>out/</code>, boot QEMU without attaching a disk:</p>
+    <p>The <a href="./#tour">interactive tour</a> and <a href="./#demo-video">recording</a> show a local 0.7.0 development ISO in KVM. The native desktop source is on <a href="https://github.com/JRH89/hemos">main</a>. The <a href="https://github.com/JRH89/hemos/actions/workflows/iso.yml">ISO workflow</a> builds an image when manually dispatched. Older artifacts may differ. The standalone CLI is a separate download.</p>
+    <p>To build from source, run <strong>Build Bootable ISO</strong> in GitHub Actions on a fork with Actions enabled. Download the ISO artifact from the successful run and extract it into <code>out/</code> in your checkout. With QEMU and KVM available, boot without attaching a disk:</p>
     <pre><code>./iso/run-vm.sh --live-only --fullscreen</code></pre>
     <p>Add <code>--resolution WIDTHxHEIGHT</code> to match a different display. Choose <strong>Try hemOS</strong> from the live Welcome screen. The <a href="https://github.com/JRH89/hemos#linux-desktop">README</a> documents the controls and installer.</p>
 
@@ -39,14 +39,17 @@
     <ul>
       <li><kbd>Super</kbd>+<kbd>Space</kbd> opens the launcher.</li>
       <li><kbd>Super</kbd>+<kbd>Enter</kbd> opens the terminal.</li>
+      <li><kbd>Super</kbd>+<kbd>E</kbd> opens Files.</li>
+      <li><kbd>Super</kbd>+<kbd>T</kbd> cycles the theme and wallpaper.</li>
       <li><kbd>Super</kbd>+<kbd>A</kbd> opens Hub and desktop themes.</li>
       <li><kbd>Super</kbd>+<kbd>1</kbd> through <kbd>5</kbd> switch workspaces.</li>
     </ul>
     <p>Hub includes built-in wallpapers and a preview picker. Chromium applies the selected palette at startup. The bar clock opens a local month view. Quick settings include Wi-Fi, battery, sound, and primary-display resolution. System packages use Arch’s <code>pacman</code>.</p>
     <h2>Apps and workspace shortcuts</h2>
     <p>Files has a sidebar, breadcrumbs, thumbnail previews, and Trash with restore and permanent-delete confirmation. Text Editor supports multiline editing, Find, undo and redo, and the Wayland clipboard.</p>
-    <p>Right-click the desktop to manage apps for the current workspace. Shortcuts can be grouped and reordered. Right-click <strong>hemOS</strong> on the bar to manage up to four pins shared by all workspaces.</p>
+    <p>Right-click the desktop to manage apps for the current workspace. Shortcuts can be grouped and reordered. Right-click the <strong>hemOS logo</strong> on the bar to manage up to four pins shared by all workspaces.</p>
     <h2>Developer setup</h2>
+    <p>In Setup → Defaults, choose a terminal, editor, shell, browser and installed AI agent. New terminals use JetBrainsMono Nerd Font Mono by default. You can switch to Fira Code, Cascadia Code or Geist Mono.</p>
     <p><strong>Setup → Packages</strong> searches the Arch package index and opens a transaction for installing packages, removing packages, or updating the system. <strong>Git &amp; SSH</strong> saves Git identity and manages the default SSH key. Quick Developer installs Git, Neovim, tmux, and terminal utilities.</p>
     <p><strong>Variables &amp; Secrets</strong> manages plain variables for the user or a project. Save API tokens through the hidden keyring prompt, then use <code>hemos-workspace secret-run /absolute/project API_TOKEN command</code> to pass a token to one command.</p>
     <p>Optional backup to a private GitHub repository covers developer profiles, the shortcut preset, and individual nonsecret project variables you select.</p>
