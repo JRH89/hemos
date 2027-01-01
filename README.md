@@ -78,7 +78,7 @@ The preview uses the Linux kernel. The disk installer creates a password-protect
 | Toggle floating for the focused window | Super+V |
 | Close focused window | Super+Q |
 
-Open **Hub** to choose a palette and its wallpaper. **Choose wallpaper** shows the built-in collection, with a preview and **Set as wallpaper**. Custom wallpapers are saved per theme. To use your own image, open it in **Images** and choose **Set as wallpaper**. When Chromium is the default browser, it picks up the selected palette when it starts through **Browser** or Super+B. Quit and reopen Chromium to apply a theme change to an existing session. Click the bar clock to view the local calendar. Text Editor is designed for small UTF-8 documents. Neovim and tmux ship with starter configs for longer editing and shell sessions.
+Open **Hub** to choose a palette and its wallpaper. GitHub Dark, Catppuccin Mocha, and Tokyo Night adapt color values from [Primer Primitives](https://github.com/primer/primitives), [Catppuccin](https://github.com/catppuccin/catppuccin), and [Tokyo Night](https://github.com/folke/tokyonight.nvim). Each includes an original hemOS wallpaper. **Choose wallpaper** shows the built-in collection, with a preview and **Set as wallpaper**. Custom wallpapers are saved per theme. To use your own image, open it in **Images** and choose **Set as wallpaper**. When Chromium is the default browser, it picks up the selected palette when it starts through **Browser** or Super+B. Quit and reopen Chromium to apply a theme change to an existing session. Click the bar clock to view the local calendar. Text Editor is designed for small UTF-8 documents. Neovim and tmux ship with starter configs for longer editing and shell sessions.
 
 The bar opens quick settings for Wi-Fi, battery, output volume, and primary-display resolution. System packages and updates use Arch’s `pacman`. The ISO includes the compiled Blood desktop apps and hemOS CLI. Setup can install the Blood compiler and Bloodbank under your user account.
 
@@ -94,7 +94,7 @@ The installer offers **Quick** for the desktop, **Quick Developer** for the desk
 
 The fresh-disk installer offers LUKS2 for the system and home partition. Choose a disk passphrase at install time and enter it at boot. The EFI partition contains the unencrypted boot files.
 
-Under **Setup → Defaults**, choose an editor, terminal, terminal shell, browser, and an installed AI agent. Select **Install Blood and Bloodbank** to add the verified toolchain and required build tools. Set a profile name to save your choices. Load a profile and apply it to make it active. Newly opened terminals use the selected shell, `EDITOR`, and `VISUAL`. Quick Developer starts with Neovim, Foot, and Bash.
+Under **Setup → Defaults**, choose an editor, terminal, terminal shell, browser, installed AI agent, and terminal font. JetBrainsMono Nerd Font is the default. Fira Code, Cascadia Code, and Geist Mono Nerd Fonts are also available. The terminal font choice is stored in `~/.config/hemos/terminal-font` and applies to newly opened terminals. Select **Install Blood and Bloodbank** to add the verified toolchain and required build tools. Set a profile name to save your choices. Load a profile and apply it to make it active. Newly opened terminals use the selected shell, `EDITOR`, and `VISUAL`. Quick Developer starts with Neovim, Foot, and Bash.
 
 **GitHub backup** lets you explicitly save those managed defaults and profiles to an existing private repository. Restore imports profiles for review before applying them. Agent sign-in opens the selected agent’s own flow.
 
@@ -102,9 +102,15 @@ Under **Setup → Defaults**, choose an editor, terminal, terminal shell, browse
 
 Right-click the wallpaper to add or remove app shortcuts for the current space. Select a shortcut to move it earlier or later in the grid or give it a group name. Right-click the hemOS button on the bar to manage up to four shared pins. Built-in apps have their own icons in the launcher and shortcut surfaces.
 
-**Text Editor** edits a whole UTF-8 document at once. The toolbar includes New, Open, Save, Save As, Undo, Redo, and Find.
+Press **Print Screen** for a full screenshot or **Shift+Print Screen** to select a region. Captures are saved under Pictures/Screenshots and copied as PNG data to the clipboard. The capture notification opens Images for viewing and editing.
 
-**Packages** searches the local Arch index, shows installed matches, and opens a reviewed install, removal, or full system update. The transaction runs in the terminal. On installed desktops it uses a graphical sudo password prompt when authentication is needed.
+**Text Editor** edits a whole UTF-8 document at once. The Markdown formatting controls insert bold, italic, inline code, and link syntax. Text size controls adjust the editor view. The toolbar includes New, Open, Save, Save As, Undo, Redo, and Find.
+
+**Packages** searches the local Arch index, shows installed matches, and opens a reviewed install, removal, or full system update. The transaction runs in the terminal and uses a graphical sudo password prompt when authentication is needed.
+
+New installs from a package-enabled ISO register the desktop as `hemos-desktop` with pacman. The ISO build exports that package alongside the image. An installed system can install a newer trusted local package with `sudo pacman -U /path/to/hemos-desktop-VERSION-RELEASE-x86_64.pkg.tar.zst`. The release must increase for each distinct build of the same version.
+
+A release operator can stage a signed feed with `iso/sign-update-repo.sh REPOSITORY_DIR PACKAGE SIGNING_KEY_FINGERPRINT`. Publish the package, signature, and database files over HTTPS and provision the release signing key through an independently verified trust path. On systems with that key enrolled, add an `[hemos]` section in `/etc/pacman.conf` with the feed’s HTTPS URL as `Server` and `SigLevel = Required`. **Update system** then upgrades both Arch packages and `hemos-desktop` in the same transaction. The signed feed is live at https://hemos-packages.hookerhillstudios.com. Its current package is built from the earlier USB preview. The ISO build writes the exact package version to out/hemos-desktop-build-version and exports the package for publication. On the configured release machine, set `HEMOS_RELEASE_SERVER` to the SSH destination and `HEMOS_PUBLISH_DESKTOP=1` when running `iso/build-iso.sh` to publish that exact package after the ISO build succeeds. The publisher rejects versions that do not advance the live feed. GitHub Actions exports the matching package as an artifact and does not publish it automatically. Installations from older images contain unmanaged desktop files and require migration before installing the package.
 
 **Git & SSH** saves Git identity, generates an Ed25519 key, copies the public key, opens GitHub’s SSH settings, and tests GitHub authentication. Unlock the key for the current login with the SSH agent button. **Defaults** also offers a letter shortcut preset. Super+S, D, F, and W open the terminal, launcher, Files, and browser after restarting the desktop session.
 

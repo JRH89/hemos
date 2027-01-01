@@ -1,0 +1,98 @@
+namespace hemos_gui
+
+priv struct Expression {
+    source: str
+    at: u64 = 0
+}
+
+@derive(Copy)
+priv enum CalcError { Invalid, DivisionByZero }
+
+priv fn peek(mut p: Expression) -> u8 {
+    while p.at < p.source.len() {
+        let ch = p.source.byte(p.at)
+        if ch != 32u8 && ch != 9u8 { return ch }
+        p.at += 1
+    }
+    0u8
+}
+
+priv fn factor(mut p: Expression, depth: u64) -> f64 fails { CalcError } {
+    if depth >= 32 { fail .Invalid }
+    let ch = peek(mut p)
+    if ch == 45u8 || ch == 43u8 {
+        p.at += 1
+        let value = factor(mut p, depth + 1)?
+        return if ch == 45u8 { -value } else { value }
+    }
+    if ch == 40u8 {
+        p.at += 1
+        let value = expression(mut p, depth + 1)?
+        if peek(mut p) != 41u8 { fail .Invalid }
+        p.at += 1
+        return value
+    }
+    let start = p.at
+    while p.at < p.source.len() {
+        let digit = p.source.byte(p.at)
+        if (digit < 48u8 || digit > 57u8) && digit != 46u8 { break }
+        p.at += 1
+    }
+    if start == p.at { fail .Invalid }
+    if p.at < p.source.len() && (p.source.byte(p.at) == 101u8 || p.source.byte(p.at) == 69u8) {
+        p.at += 1
+        if p.at < p.source.len() && (p.source.byte(p.at) == 43u8 || p.source.byte(p.at) == 45u8) { p.at += 1 }
+        let exponent = p.at
+        while p.at < p.source.len() && p.source.byte(p.at) >= 48u8 && p.source.byte(p.at) <= 57u8 { p.at += 1 }
+        if exponent == p.at { fail .Invalid }
+    }
+    let .Some(value) = (try std.num.parse_f64(p.source[start..p.at])).ok() else { fail .Invalid }
+    value
+}
+
+priv fn product(mut p: Expression, depth: u64) -> f64 fails { CalcError } {
+    let value = factor(mut p, depth)?
+    loop {
+        let op = peek(mut p)
+        if op != 42u8 && op != 47u8 { break }
+        p.at += 1
+        let rhs = factor(mut p, depth)?
+        if op == 47u8 && rhs == 0.0 { fail .DivisionByZero }
+        value = if op == 42u8 { value * rhs } else { value / rhs }
+    }
+    value
+}
+
+priv fn expression(mut p: Expression, depth: u64) -> f64 fails { CalcError } {
+    let value = product(mut p, depth)?
+    loop {
+        let op = peek(mut p)
+        if op != 43u8 && op != 45u8 { break }
+        p.at += 1
+        let rhs = product(mut p, depth)?
+        value = if op == 43u8 { value + rhs } else { value - rhs }
+    }
+    value
+}
+
+priv fn calc_result(input: str) -> str {
+    if input.len() > 512 || input.contains("\0") { return "Invalid expression" }
+    let p = Expression { source: input.clone() }
+    let result = expression(mut p, 0) catch {
+        CalcError.DivisionByZero => return "Cannot divide by zero"
+        CalcError.Invalid => return "Invalid expression"
+    }
+    if peek(mut p) != 0u8 { return "Invalid expression" }
+    if !std.f64.is_finite(result) { return "Result out of range" }
+    let display = "$result"
+    if display.ends_with(".0") { display[0..display.len() - 2].clone() } else { display }
+}
+
+test "calculator respects precedence and rejects malformed expressions" {
+    assert((std.num.parse_f64(calc_result("2 + 3 * 4")) ?? 0.0) == 14.0)
+    assert((std.num.parse_f64(calc_result("-(2 + 3) * 4")) ?? 0.0) == -20.0)
+    assert(calc_result("1 / 0") == "Cannot divide by zero")
+    assert(calc_result("1 +") == "Invalid expression")
+    assert(calc_result("1e+3 + 5") == "1005")
+    assert(calc_result("1 2") == "Invalid expression")
+}

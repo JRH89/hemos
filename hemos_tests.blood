@@ -127,17 +127,24 @@ test "tiling desktop isolates app capabilities, computes master-stack layout, an
 test "linux desktop OS generates sway/foot configs, parses .desktop apps, telemetry, and bwrap sandboxes" {
     // 1. Unified sway + foot config generation
     let sway = generate_sway_config(.Obsidian, "foot")
-    assert(sway.contains("status_command hemos bar") && sway.contains("#d9485f"))
+    assert(sway.contains("exec hemos-bar") && sway.contains("#d9485f"))
+    assert(!sway.contains("position top") && !sway.contains("exec foot"))
+    assert(sway.contains("exec hemos-wallpaper") && sway.contains("mod+e exec hemos-app files"))
     let hypr = generate_hyprland_config(.Obsidian, "ghostty")
     assert(hypr.contains("layout = \"dwindle\"") && hypr.contains("hl.dsp.window.close()"))
+    assert(hypr.contains("hl.exec_cmd(\"hemos-bar\")") && !hypr.contains("hl.exec_cmd(term)"))
+    assert(hypr.contains("hemos-wallpaper") && hypr.contains("SUPER + Space"))
     let tm = generate_tmux_config(.Obsidian)
     assert(tm.contains("status-position top"))
     let nv = generate_nvim_theme(.Obsidian)
-    assert(nv.contains("termguicolors"))
+    assert(nv.contains("termguicolors") && nv.contains("@function.call") && nv.contains("@keyword.return"))
+    assert(generate_nvim_theme(.Paper).contains("vim.o.background = 'light'"))
+    assert(generate_nvim_theme(.Nord).contains("#88c0d0"))
+    assert(generate_ghostty_config(.Nord).contains("palette = 4=#81a1c1"))
     let foot = generate_foot_config(.Dusk)
-    assert(foot.contains("background=0f0a0c"))
+    assert(foot.contains("background=0f0a0c") && foot.contains("selection-target=both\n\n[colors-dark]"))
     let ghostty = generate_ghostty_config(.Obsidian)
-    assert(ghostty.contains("window-decoration = false") && ghostty.contains("background = 0b0c0e"))
+    assert(ghostty.contains("window-decoration = false") && ghostty.contains("background = 0b0c0e") && ghostty.contains("copy-on-select = both"))
     let servers: Vec<str> = ["hemos", "lancet"]
     let mcp_json = generate_mcp_hub_json(servers.view_of())
     assert(mcp_json.contains("\"hemos\"") && mcp_json.contains("\"lancet\""))
@@ -146,7 +153,7 @@ test "linux desktop OS generates sway/foot configs, parses .desktop apps, teleme
     let mcp_raw = std.bytes.of_str(mcp_json)
     let mcp_cur = std.json.Cursor.new(mcp_raw.view_of())
     assert((try mcp_cur.field("mcpServers")).is_ok())
-    assert(next_desktop_theme(.Obsidian) == .Dusk && next_desktop_theme(.Nord) == .Obsidian)
+    assert(next_desktop_theme(.Obsidian) == .Dusk && next_desktop_theme(.Nord) == .GithubDark && next_desktop_theme(.TokyoNight) == .Obsidian)
 
     // 2. .desktop entry parser & fuzzy matcher (including hidden, comments, sections, terminal, spaces)
     let entry = "# comment\n\n[Other]\nName=Wrong\n[Desktop Entry]\nType=Application\nName=Ghostty\nExec=ghostty  %U  --flag\nComment=Fast terminal\nTerminal=true\n"

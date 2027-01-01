@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+config="$HOME/.config/hemos"
+profiles="$config/profiles"
+export GH_HOST=github.com
+export PATH="$HOME/.blood/bin:$PATH"
+
+fail() { printf 'hemOS Backup: %s\n' "$*" >&2; exit 1; }
+
+if [[ ${1:-} == github-login && $# == 1 ]]; then
+    if ! command -v gh >/dev/null; then
+        sudo pacman -Syu --needed github-cli
+    fi
+    exec gh auth login --hostname github.com --web
+fi
+
+[[ ( $# == 2 || $# == 4 ) && $2 =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$ ]] ||
+    fail "Enter an existing private GitHub repository as OWNER/REPO"
+command -v gh >/dev/null || fail "Use Connect GitHub first"
+repo=$2
+gh auth status --hostname github.com || fail "Use Connect GitHub first"
+visibility=$(gh repo view "github.com/$repo" --json visibility --jq .visibility)
+[[ $visibility == PRIVATE ]] || fail "Choose a private repository"
+
+mkdir -p "$config"
+tmp=$(mktemp -d "$config/.backup.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+endpoint="repos/$repo/contents/hemos-profiles.tsv"
+
+valid_row() {
+    [[ $1 =~ ^[A-Za-z0-9_-]{1,32}$ &&
+        $2 =~ ^(nano|nvim)$ && $3 =~ ^(foot|ghostty)$ &&
+        $4 =~ ^(bash|zsh|fish)$ && $5 =~ ^(chromium|firefox)$ &&
+        $6 =~ ^(none|codex|claude|gemini|opencode)$ ]]
+}
+
+export_profile() {
+    local name=$1
+    shift
+    local -a values
+    if (( $# )); then
+        mapfile -t values < <(hemos-dev-setup profile "$name")
+    else
+        mapfile -t values < <(hemos-dev-setup defaults)
+    fi
+    (( ${#values[@]} == 5 )) && valid_row "$name" "${values[@]}" ||
+        fail "Invalid profile: $name"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "${values[@]}"
+}
+
+project_variables() {
+    local action=$1 project=$2 name=$3 endpoint sha answer
+    [[ $project == /* && -d $project && $name =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] ||
+        fail "Enter an absolute project directory and a variable name"
+    local id=${project%/}
+    id=${id##*/}
+    [[ $id =~ ^[A-Za-z0-9._-]+$ && $id != . && $id != .. ]] ||
+        fail "Use a project folder name with letters, numbers, dots, underscores or hyphens"
+    endpoint="repos/$repo/contents/hemos-projects/$id/$name.json"
+    if [[ $action == project-backup ]]; then
+        local source="$project/.hemos/environment/$name"
+        [[ -f $source && ! -L $source ]] || fail "Save that nonsecret project variable first"
+        (( $(stat -c %s -- "$source") <= 4096 )) || fail "Variable exceeds 4 KiB"
+        printf 'Back up nonsecret variable %s from %s to %s? [y/N] ' "$name" "$id" "$repo"
+        read -r answer
+        [[ $answer == y || $answer == Y ]] || return 0
+        jq -n --rawfile value "$source" '{value: $value}' > "$tmp/variable"
+        sha=$(gh api --hostname github.com "$endpoint" --jq .sha 2>/dev/null || true)
+        local -a args=(-f 'message=Back up hemOS project variable' -f "content=$(base64 -w0 "$tmp/variable")")
+        if [[ -n $sha ]]; then args+=(-f "sha=$sha"); fi
+        gh api --hostname github.com -X PUT "$endpoint" "${args[@]}" --silent
+        printf 'Saved %s for %s.\n' "$name" "$id"
+    else
+        gh api --hostname github.com "$endpoint" --jq .content | base64 -d > "$tmp/variable"
+        (( $(stat -c %s "$tmp/variable") <= 32768 )) || fail "Backup is too large"
+        jq -ej '.value | select(type == "string" and length <= 4096 and (contains("\u0000") | not))' "$tmp/variable" > "$tmp/value" ||
+            fail "Invalid variable backup"
+        printf 'Restore %s into %s? Existing values are kept. [y/N] ' "$name" "$project"
+        read -r answer
+        [[ $answer == y || $answer == Y ]] || return 0
+        local directory="$project/.hemos/environment"
+        mkdir -p -- "$directory"
+        (set -o noclobber; umask 077; cat "$tmp/value" > "$directory/$name") ||
+            fail "Could not restore; an existing variable may already use that name"
+    fi
+}
+
+case "$1" in
+    project-backup|project-restore)
+        [[ $# == 4 ]] || fail "Provide repository, project directory, and variable name"
+        project_variables "$1" "$3" "$4"
+        ;;
+    backup)
+        printf 'Back up hemOS defaults and named profiles to private repository %s? [y/N] ' "$repo"
+        read -r answer
+        [[ $answer == y || $answer == Y ]] || exit 0
+        {
+            printf '%s\n' 'hemos-profiles-v2'
+            printf '@shortcuts\t%s\n' "$(hemos-workspace shortcuts)"
+            export_profile hemos-current
+            while IFS= read -r name; do
+                [[ $name != hemos-current ]] || continue
+                export_profile "$name" saved
+            done < <(hemos-dev-setup profiles)
+        } > "$tmp/profiles"
+        (( $(stat -c %s "$tmp/profiles") <= 32768 )) || fail "Backup is too large"
+        sha=$(gh api --hostname github.com "$endpoint" --jq .sha 2>/dev/null || true)
+        args=(-f 'message=Back up hemOS developer profiles' -f "content=$(base64 -w0 "$tmp/profiles")")
+        if [[ -n $sha ]]; then args+=(-f "sha=$sha"); fi
+        gh api --hostname github.com -X PUT "$endpoint" "${args[@]}" --silent
+        printf 'Saved hemOS developer profiles in %s/hemos-profiles.tsv\n' "$repo"
+        ;;
+    restore)
+        gh api --hostname github.com "$endpoint" --jq .content | base64 -d > "$tmp/profiles"
+        (( $(stat -c %s "$tmp/profiles") <= 32768 )) || fail "Backup is too large"
+        mkdir "$tmp/staged"
+        {
+            read -r header
+            [[ $header == hemos-profiles-v1 || $header == hemos-profiles-v2 ]] || fail "Unknown backup format"
+            if [[ $header == hemos-profiles-v2 ]]; then
+                IFS=$'\t' read -r label shortcuts extra
+                [[ $label == @shortcuts && -z $extra && ( $shortcuts == standard || $shortcuts == letters ) ]] ||
+                    fail "Invalid shortcuts setting in backup"
+                printf '%s\n' "$shortcuts" > "$tmp/shortcuts"
+            fi
+            while IFS=$'\t' read -r name editor terminal shell browser agent extra; do
+                [[ -z $extra ]] && valid_row "$name" "$editor" "$terminal" "$shell" "$browser" "$agent" ||
+                    fail "Invalid profile in backup"
+                [[ ! -e $tmp/staged/$name.conf ]] || fail "Duplicate profile in backup"
+                printf '%s\n' "$editor" "$terminal" "$shell" "$browser" "$agent" > "$tmp/staged/$name.conf"
+            done
+        } < "$tmp/profiles"
+        mkdir -p "$profiles"
+        for file in "$tmp/staged"/*.conf; do
+            [[ -f $file ]] || continue
+            destination="$profiles/${file##*/}"
+            if [[ ! -e $destination && ! -L $destination ]] && ln "$file" "$destination"; then
+                printf 'Restored %s\n' "${file##*/}"
+            else
+                printf 'Kept existing profile %s\n' "${file##*/}"
+            fi
+        done
+        if [[ -f $tmp/shortcuts ]]; then
+            if [[ ! -e $config/shortcuts && ! -L $config/shortcuts ]] && ln "$tmp/shortcuts" "$config/shortcuts"; then
+                printf 'Restored shortcut preset. Restart the session to use it.\n'
+            else
+                printf 'Kept existing shortcut preset.\n'
+            fi
+        fi
+        printf 'Open Setup and load a restored profile. Apply it when ready.\n'
+        ;;
+    *) fail "Unknown backup action" ;;
+esac

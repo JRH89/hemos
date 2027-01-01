@@ -1,0 +1,332 @@
+namespace hemos_gui
+
+priv enum EditorMsg {
+    Edit { change: ui.FieldChange }
+    Path { value: str }
+    Query { value: str }
+    New
+    Open
+    Save
+    SaveAs
+    Find
+    ToggleFormatting
+    Format { prefix: str, suffix: str }
+    TextSize { larger: bool }
+    Undo
+    MoveCaret { direction: i64, extend: bool }
+    SelectAll
+    Clipboard { action: str }
+    Redo
+    Confirm
+    Cancel
+}
+
+priv struct EditorState {
+    doc: ui.doc.Document
+    selection: ui.doc.Selection = ui.doc.Selection {}
+    saved: str = ""
+    file: str = ""
+    path: str = ""
+    query: str = ""
+    action: str = ""
+    notice: str = ""
+    formatting: bool = false
+    text_size: f32 = 16.0
+    palette: hemos.ThemePalette
+}
+
+priv fn draw_editor(s: EditorState, mut v: ui.View<EditorMsg>) {
+    let surface = desk_surface(mut v, s.palette)
+    let button = desk_button(mut v, s.palette)
+    let body = v.style(ui.Style {
+        bg: .Some(theme_color(s.palette.surface))
+        color: .Some(theme_color(s.palette.text))
+        font: ui.Font { size_pt: s.text_size, face: 4u8 }
+        pad: ui.Insets { left: 12.0, top: 10.0, right: 12.0, bottom: 10.0, specified: true }
+    })
+    v.col("editor", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: surface }) { mut v =>
+        v.row("menu", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            v.button_styled("new", "New", button, .New)
+            v.button_styled("open", "Open", button, .Open)
+            v.button_styled("save", "Save", button, .Save)
+            v.button_styled("save-as", "Save As", button, .SaveAs)
+            v.button_styled("undo", "Undo", button, .Undo)
+            v.button_styled("redo", "Redo", button, .Redo)
+            v.button_styled("find", "Find", button, .Find)
+        }
+        v.row("format-tools", ui.Box { gap: 6.0 }) { mut v =>
+            v.button_styled("markdown", if s.formatting { "Hide Markdown tools" } else { "Markdown formatting" }, button, .ToggleFormatting)
+            v.button_styled("smaller", "Text −", button, .TextSize { larger: false })
+            v.button_styled("larger", "Text +", button, .TextSize { larger: true })
+        }
+        if s.formatting {
+            v.row("markdown-tools", ui.Box { gap: 6.0 }) { mut v =>
+                v.button_styled("bold", "Bold", button, .Format { prefix: "**", suffix: "**" })
+                v.button_styled("italic", "Italic", button, .Format { prefix: "*", suffix: "*" })
+                v.button_styled("code", "Inline code", button, .Format { prefix: "`", suffix: "`" })
+                v.button_styled("link", "Link", button, .Format { prefix: "[", suffix: "](https://)" })
+            }
+        }
+        let dirty = !std.bytes.eq(s.doc.text(), s.saved)
+        let filename = if s.file.is_empty() { "Untitled" } else { std.path.file_name(s.file) ?? s.file.clone() }
+        v.text("file-name", if dirty { "$filename • Unsaved" } else { filename }, button)
+        if !s.action.is_empty() {
+            v.row("prompt", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                if s.action == "find" {
+                    v.field("query", "Find text", s.query, ui.FieldSpec {}, { move value => .Query { value: move value } })
+                } else if s.action != "new" {
+                    v.field("path", "File path", s.path, ui.FieldSpec {}, { move value => .Path { value: move value } })
+                }
+                let label = if s.action == "find" { "Find next" }
+                    else if s.action == "save" { "Save" }
+                    else if dirty { "Discard changes and continue" }
+                    else { "Open" }
+                v.button_styled("action", label, button, .Confirm)
+                v.button_styled("cancel", "Cancel", button, .Cancel)
+            }
+        }
+        v.platform_field_with_hint("body", "Document", "", s.doc.to_str(), s.selection, s.doc.rev(), true,
+            ui.FieldSpec { w: .Fill, h: .Fill, style: body, follow_caret: true })
+        v.on_input({ move event =>
+            let selection = s.selection
+            match move event.kind {
+                .Text { text } => .Send(.Edit { change: ui.FieldChange { operation: .Type, selection, text } })
+                .Key { key, .. } => {
+                    if event.mods.ctrl || event.mods.cmd {
+                        match key {
+                            .Char { ch: 97u32 } => .Send(.SelectAll)
+                            .Char { ch: 99u32 } => .Send(.Clipboard { action: "copy" })
+                            .Char { ch: 120u32 } => .Send(.Clipboard { action: "cut" })
+                            .Char { ch: 118u32 } => .Send(.Clipboard { action: "paste" })
+                            .Char { ch: 122u32 } => if event.mods.shift { .Send(.Redo) } else { .Send(.Undo) }
+                            .Char { ch: 121u32 } => .Send(.Redo)
+                            _ => .Pass
+                        }
+                    } else {
+                        match key {
+                            .Enter => .Send(.Edit { change: ui.FieldChange { operation: .Type, selection, text: "\n" } })
+                            .Space => .Send(.Edit { change: ui.FieldChange { operation: .Type, selection, text: " " } })
+                            .Backspace => .Send(.Edit { change: ui.FieldChange { operation: .Backspace, selection } })
+                            .Delete => .Send(.Edit { change: ui.FieldChange { operation: .ForwardDelete, selection } })
+                            .Left => .Send(.MoveCaret { direction: -1, extend: event.mods.shift })
+                            .Right => .Send(.MoveCaret { direction: 1, extend: event.mods.shift })
+                            .Up => .Send(.MoveCaret { direction: -2, extend: event.mods.shift })
+                            .Down => .Send(.MoveCaret { direction: 2, extend: event.mods.shift })
+                            .Home => .Send(.MoveCaret { direction: -3, extend: event.mods.shift })
+                            .End => .Send(.MoveCaret { direction: 3, extend: event.mods.shift })
+                            _ => .Pass
+                        }
+                    }
+                }
+                _ => .Pass
+            }
+        })
+        if v.request is .Some(request) {
+            if request.route.target.owner.key == v.last_id().bits && request.route.kind is .MultiLine {
+                v.request_consumed = true
+                v.reply = .Some(.Edit { change: request.change.clone() })
+            }
+        }
+        let prefix = s.doc.text()[0..s.selection.caret]
+        let line = std.bytes.count_byte(prefix, 10u8) + 1
+        let status = if s.notice.is_empty() { "Line $line  ·  ${s.doc.line_count()} lines  ·  UTF-8" } else { s.notice.clone() }
+        v.text("status", status, button)
+    }
+    v.key(.Char { ch: 110u32 }, ui.Mods { ctrl: true }, .New)
+    v.key(.Char { ch: 111u32 }, ui.Mods { ctrl: true }, .Open)
+    v.key(.Char { ch: 115u32 }, ui.Mods { ctrl: true }, .Save)
+    v.key(.Char { ch: 102u32 }, ui.Mods { ctrl: true }, .Find)
+    v.key(.Escape, ui.Mods {}, .Cancel)
+}
+
+priv fn edit_document(mut s: EditorState, change: ui.FieldChange) {
+    if change.basis is .Some(rev) && rev != s.doc.rev() { return }
+    let text = s.doc.to_str()
+    let selection = ui.doc.Selection {
+        anchor: ui.doc.boundary(text, change.selection.anchor, .Before)
+        caret: ui.doc.boundary(text, change.selection.caret, .Before)
+    }
+    s.selection = selection
+    if change.operation is .Select { return }
+    let edit: ui.doc.Edit = match change.operation {
+        .Undo => .Undo
+        .Redo => .Redo
+        .Backspace | .ForwardDelete | .Cut => {
+            let span = selection
+            if span.is_empty() {
+                if change.operation is .Backspace && span.caret > 0 {
+                    span.anchor = ui.doc.boundary(text, span.caret - 1, .Before)
+                }
+                if change.operation is .ForwardDelete && span.caret < text.len() {
+                    span.caret = ui.doc.boundary(text, span.caret + 1, .After)
+                }
+            }
+            .Replace { selection: span, text: "" }
+        }
+        _ => .Replace { selection, text: change.text.clone() }
+    }
+    if (s.doc.apply(s.doc.rev(), edit)).is_some() {
+        let caret = s.doc.last_caret() ?? 0
+        s.selection = ui.doc.Selection { anchor: caret, caret }
+        s.notice = ""
+    }
+}
+
+priv fn move_editor_caret(mut s: EditorState, direction: i64, extend: bool) {
+    let text = s.doc.to_str()
+    let old = s.selection.caret
+    let caret = old
+    if direction == -1 && old > 0 { caret = ui.doc.boundary(text, old - 1, .Before) }
+    if direction == 1 && old < text.len() { caret = ui.doc.boundary(text, old + 1, .After) }
+    if direction <= -2 || direction >= 2 {
+        let start = old
+        while start > 0 && text.byte(start - 1) != 10u8 { start -= 1 }
+        let end = (try text.find_from("\n", old)).ok() ?? text.len()
+        if direction == -3 { caret = start }
+        if direction == 3 { caret = end }
+        if direction == -2 && start > 0 {
+            let previous = start - 1
+            while previous > 0 && text.byte(previous - 1) != 10u8 { previous -= 1 }
+            caret = std.num.min(previous + old - start, start - 1)
+        }
+        if direction == 2 && end < text.len() {
+            let next = end + 1
+            let next_end = (try text.find_from("\n", next)).ok() ?? text.len()
+            caret = std.num.min(next + old - start, next_end)
+        }
+    }
+    caret = ui.doc.boundary(text, caret, .Before)
+    s.selection = ui.doc.Selection { anchor: if extend { s.selection.anchor } else { caret }, caret }
+}
+
+priv fn editor_open(mut s: EditorState, path: str) needs { std.sys.Fs } {
+    let .Some(bytes) = (try std.sys.Fs.read_regular_bounded(path, 4194304)).ok() else { s.notice = "Could not read this file (4 MiB limit)."; return }
+    let .Some(text) = (try bytes.to_str()).ok() else { s.notice = "Choose a UTF-8 text file."; return }
+    if text.contains("\0") { s.notice = "Choose a text file."; return }
+    s.doc = ui.doc.Document.new(text.clone(), ui.doc.HistoryLimit {})
+    s.saved = move text
+    s.file = path.clone()
+    s.selection = ui.doc.Selection {}
+    s.action = ""
+    s.notice = ""
+}
+
+priv fn editor_save(mut s: EditorState, path: str) needs { std.sys.Fs } {
+    if path.is_empty() { s.notice = "Enter a file path."; return }
+    if path != s.file && (std.sys.Fs.exists(path) ?? false) { s.notice = "Choose a new path for Save As."; return }
+    let bytes = std.bytes.of_str(s.doc.text())
+    if !(try std.sys.Fs.write_atomic(path, bytes.view_of())).is_ok() { s.notice = "Could not save this file."; return }
+    s.saved = s.doc.to_str()
+    s.file = path.clone()
+    s.action = ""
+    s.notice = "Saved."
+}
+
+priv fn editor_clipboard(mut s: EditorState, action: str) needs { std.sys.Process } {
+    if action == "paste" {
+        let command = std.sys.command("wl-paste")
+        command.args = ["-n"]
+        command.timeout_ns = 2000000000
+        let .Some(output) = (try std.sys.run_bytes(command, 4194304)).ok() else { s.notice = "Could not read the clipboard."; return }
+        if output.truncated || output.timed_out { s.notice = "Clipboard text is unavailable or too large."; return }
+        if (try output.stdout.to_str()).ok() is .Some(text) {
+            edit_document(mut s, ui.FieldChange { operation: .Paste, selection: s.selection, text })
+        }
+        return
+    }
+    if s.selection.is_empty() { return }
+    let text = s.doc.to_str()
+    let command = std.sys.command("wl-copy")
+    command.args = ["--", text[s.selection.start()..s.selection.end()].clone()]
+    command.timeout_ns = 2000000000
+    let result: Option<std.sys.Output> = try std.sys.Process.run(command)
+    if result.is_none() { s.notice = "Could not copy the selection."; return }
+    if action == "cut" { edit_document(mut s, ui.FieldChange { operation: .Cut, selection: s.selection }) }
+}
+
+priv fn run_editor(initial: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    let state = EditorState { doc: ui.doc.Document.new("", ui.doc.HistoryLimit {}), palette: read_native_palette() }
+    if !initial.is_empty() { editor_open(mut state, initial) }
+    ui.app.run("hemOS Text Editor", 840.0, 590.0, move state, draw_editor,
+        { mut s, move msg, mut cmds =>
+            match move msg {
+                .ToggleFormatting => s.formatting = !s.formatting
+                .TextSize { larger } => {
+                    s.text_size = if larger { std.f32.min(s.text_size + 2.0, 32.0) } else { std.f32.max(s.text_size - 2.0, 10.0) }
+                }
+                .Format { prefix, suffix } => {
+                    let selection = s.selection
+                    let document = s.doc.to_str()
+                    let contents = document[selection.start()..selection.end()]
+                    let text = "$prefix$contents$suffix"
+                    edit_document(mut s, ui.FieldChange { operation: .Type, selection, text })
+                    if selection.is_empty() {
+                        let caret = selection.caret + prefix.len()
+                        s.selection = ui.doc.Selection { anchor: caret, caret }
+                    }
+                    cmds.focus(ui.key("editor").child("body"))
+                }
+                .Edit { change } => edit_document(mut s, change)
+                .MoveCaret { direction, extend } => move_editor_caret(mut s, direction, extend)
+                .SelectAll => s.selection = ui.doc.Selection { anchor: 0, caret: s.doc.len() }
+                .Clipboard { action } => editor_clipboard(mut s, action)
+                .Path { value } => s.path = move value
+                .Query { value } => s.query = move value
+                .Open => { s.path = ""; s.action = "open" }
+                .SaveAs => { s.path = s.file.clone(); s.action = "save" }
+                .Save => {
+                    if s.file.is_empty() { s.path = ""; s.action = "save" }
+                    else { editor_save(mut s, s.file.clone()) }
+                }
+                .New => {
+                    if !std.bytes.eq(s.doc.text(), s.saved) { s.action = "new" }
+                    else {
+                        s.doc = ui.doc.Document.new("", ui.doc.HistoryLimit {})
+                        s.selection = ui.doc.Selection {}
+                        s.file = ""; s.saved = ""; s.notice = ""; s.action = ""
+                    }
+                }
+                .Find => s.action = "find"
+                .Cancel => {
+                    if !s.action.is_empty() { s.action = "" }
+                    else if std.bytes.eq(s.doc.text(), s.saved) { cmds.quit() }
+                    else { s.notice = "Save your changes before closing." }
+                }
+                .Undo => edit_document(mut s, ui.FieldChange { operation: .Undo, selection: s.selection })
+                .Redo => edit_document(mut s, ui.FieldChange { operation: .Redo, selection: s.selection })
+                .Confirm => {
+                    if s.action == "open" { editor_open(mut s, s.path.trim()) }
+                    if s.action == "save" { editor_save(mut s, s.path.trim()) }
+                    if s.action == "new" {
+                        s.doc = ui.doc.Document.new("", ui.doc.HistoryLimit {})
+                        s.selection = ui.doc.Selection {}
+                        s.file = ""; s.saved = ""; s.notice = ""; s.action = ""
+                    }
+                    if s.action == "find" && !s.query.is_empty() {
+                        let text = s.doc.to_str()
+                        let found = (try text.find_from(s.query, s.selection.end())).ok()
+                        let match_at = if found.is_some() { found } else { (try text.find(s.query)).ok() }
+                        if match_at is .Some(at) {
+                            s.selection = ui.doc.Selection { anchor: at, caret: at + s.query.len() }
+                            s.notice = "Match selected."
+                        } else { s.notice = "No match." }
+                    }
+                }
+            }
+        })
+}
+
+test "Editor inserts a newline and undoes a multiline replacement" {
+    let state = EditorState {
+        doc: ui.doc.Document.new("alpha beta", ui.doc.HistoryLimit {})
+        palette: native_palette("obsidian")
+    }
+    let split = ui.doc.Selection { anchor: 5, caret: 6 }
+    edit_document(mut state, ui.FieldChange { operation: .Type, selection: split, text: "\n" })
+    assert(std.bytes.eq(state.doc.text(), "alpha\nbeta"))
+    assert(state.selection.caret == 6)
+    edit_document(mut state, ui.FieldChange { operation: .Undo, selection: state.selection })
+    assert(std.bytes.eq(state.doc.text(), "alpha beta"))
+    edit_document(mut state, ui.FieldChange { operation: .Redo, selection: state.selection })
+    assert(state.doc.line_count() == 2)
+}

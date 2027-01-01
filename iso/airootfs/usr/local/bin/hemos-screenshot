@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+umask 077
+
+case "${1:-screen}" in
+  screen) set -- ;;
+  region)
+    region=$(slurp) || exit 0
+    [ -n "$region" ] || exit 0
+    set -- -g "$region"
+    ;;
+  *) exit 2 ;;
+esac
+
+pictures=$(xdg-user-dir PICTURES 2>/dev/null) || pictures=
+directory="${pictures:-$HOME/Pictures}/Screenshots"
+mkdir -p -- "$directory"
+file=$(mktemp --suffix=.png "$directory/Screenshot-$(date +%Y-%m-%d_%H-%M-%S)-XXXXXXXX")
+if ! grim "$@" "$file"; then
+  rm -f -- "$file"
+  exec hemos-app screenshot-notice
+fi
+state=saved
+if wl-copy --type image/png < "$file"; then
+  state=copied
+fi
+exec hemos-app screenshot-notice "$file" "$state"

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Setup
+Exec=hemos-app setup
+Icon=hemos-setup
+Categories=Settings;

@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Images
+Exec=hemos-app image %f
+Icon=hemos-images
+Categories=Graphics;Viewer;
+MimeType=image/png;image/jpeg;image/bmp;image/webp;image/gif;

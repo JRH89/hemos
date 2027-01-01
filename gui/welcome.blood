@@ -1,0 +1,40 @@
+namespace hemos_gui
+
+@derive(Copy, Eq)
+priv enum WelcomeMsg { TryLive, Quick, Developer, Custom }
+
+priv fn draw_welcome(palette: hemos.ThemePalette, mut v: ui.View<WelcomeMsg>) {
+    let surface = desk_surface(mut v, palette)
+    let button = desk_button(mut v, palette)
+    let title = v.style(ui.Style { color: .Some(theme_color(palette.accent)), font: ui.Font { size_pt: 25.0 } })
+    let body = v.style(ui.Style { color: .Some(theme_color(palette.text)), font: ui.Font { size_pt: 13.0 } })
+    v.col("welcome", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: surface }) { mut v =>
+        v.text("title", "Welcome to hemOS", title)
+        v.button_box("try", "Try hemOS", .Fill, .Hug, button, .TryLive)
+        v.text("try-info", "Explore the live desktop without changing your disk.", body)
+        v.button_box("quick", "Quick install", .Fill, .Hug, button, .Quick)
+        v.text("quick-info", "Essential desktop apps and hemOS defaults.", body)
+        v.button_box("developer", "Quick Developer install", .Fill, .Hug, button, .Developer)
+        v.text("developer-info", "The desktop plus Git, Neovim, tmux, SSH, and terminal utilities.", body)
+        v.button_box("custom", "Custom install", .Fill, .Hug, button, .Custom)
+        v.text("custom-info", "Choose extra tools and language runtimes.", body)
+    }
+    v.key(.Escape, ui.Mods {}, .TryLive)
+}
+
+priv fn run_welcome() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    if !(std.sys.Fs.exists("/run/archiso/bootmnt") ?? false) { return 0u8 }
+    ui.app.run("hemOS Welcome", 560.0, 460.0, read_native_palette(), draw_welcome,
+        { mut _palette, move msg, mut cmds =>
+            let profile = match msg {
+                .TryLive => ""
+                .Quick => "quick"
+                .Developer => "developer"
+                .Custom => "custom"
+            }
+            if !profile.is_empty() {
+                spawn_detached("hemos-terminal --hold -- sudo hemos-install --profile $profile")
+            }
+            cmds.quit()
+        })
+}

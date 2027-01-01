@@ -7,26 +7,70 @@ if [ "$(id -u)" -ne 0 ]; then
   exit 1
 fi
 
+if [ ! -d /sys/firmware/efi ] || [ ! -r /usr/share/hemos/install-packages ]; then
+  echo "Boot the hemOS live ISO in UEFI mode to install." >&2
+  exit 1
+fi
+
+# Validate the package before asking for a target disk.
+if ! read -r desktop_package < /usr/share/hemos/desktop-package ||
+    [[ ! $desktop_package =~ ^hemos-desktop-[0-9.]+-[0-9]+-x86_64[.]pkg[.]tar[.]zst$ ]] ||
+    [[ ! -r /usr/share/hemos/$desktop_package ]] ||
+    ! pacman -Qp -- "/usr/share/hemos/$desktop_package" >/dev/null; then
+  echo "The live image is missing a valid hemOS desktop package." >&2
+  exit 1
+fi
+
+PRESELECTED_PROFILE=""
+if [ "$#" -ne 0 ]; then
+  if [ "$#" -ne 2 ] || [ "$1" != "--profile" ]; then
+    echo "Usage: hemos-install [--profile quick|developer|custom]" >&2
+    exit 2
+  fi
+  case "$2" in
+    quick) PRESELECTED_PROFILE=1; PROFILE_NAME=Quick ;;
+    developer) PRESELECTED_PROFILE=2; PROFILE_NAME="Quick Developer" ;;
+    custom) PRESELECTED_PROFILE=3; PROFILE_NAME=Custom ;;
+    *) echo "Unknown install profile." >&2; exit 2 ;;
+  esac
+fi
+
 echo "========================================================================"
-echo "  hemOS Installer — Zero-Bloat Arch + Hyprland/Sway + Pure Blood OS"
+echo "  hemOS Installer — Arch Linux + hemOS Desktop"
 echo "========================================================================"
 echo
 lsblk -d -p -o NAME,SIZE,MODEL,TRAN
+if [ -n "$PRESELECTED_PROFILE" ]; then
+  printf 'Selected profile: %s\n' "$PROFILE_NAME"
+fi
 echo
 
 read -r -p "Target disk to WIPE and install to (e.g. /dev/vda or /dev/nvme0n1): " DISK
-if [ ! -b "$DISK" ]; then
-  echo "error: '$DISK' is not a valid block device" >&2
+DISK="$(realpath -- "$DISK")"
+if [ ! -b "$DISK" ] || [ "$(lsblk -dn -o TYPE -- "$DISK")" != disk ]; then
+  echo "Choose a whole disk." >&2
+  exit 1
+fi
+if lsblk -nr -o MOUNTPOINTS -- "$DISK" | rg -q '[^[:space:]]'; then
+  echo "The disk has mounted filesystems or active swap." >&2
   exit 1
 fi
 
 read -r -p "Hostname [hemos]: " HOSTNAME
 HOSTNAME="${HOSTNAME:-hemos}"
 
-read -r -p "Username [jrh]: " USERNAME
-USERNAME="${USERNAME:-jrh}"
+read -r -p "Username [user]: " USERNAME
+USERNAME="${USERNAME:-user}"
+if [[ ! "$USERNAME" =~ ^[a-z_][a-z0-9_-]{0,30}$ ]] || [ "$USERNAME" = root ]; then
+  echo "Choose a lowercase login name other than root." >&2
+  exit 1
+fi
+if [[ ! "$HOSTNAME" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]]; then
+  echo "Choose a hostname with letters, digits and interior hyphens." >&2
+  exit 1
+fi
 
-read -r -s -p "Password for $USERNAME (and root): " USERPASS
+read -r -s -p "Password for $USERNAME: " USERPASS
 echo
 if [ -z "$USERPASS" ]; then
   echo "error: password cannot be empty" >&2
@@ -35,8 +79,48 @@ fi
 
 read -r -p "Timezone [America/Los_Angeles]: " TIMEZONE
 TIMEZONE="${TIMEZONE:-America/Los_Angeles}"
+if [[ "$TIMEZONE" == /* || "$TIMEZONE" == *..* || ! -f "/usr/share/zoneinfo/$TIMEZONE" ]]; then
+  echo "Choose a timezone from /usr/share/zoneinfo." >&2
+  exit 1
+fi
 
 echo
+if [ -n "$PRESELECTED_PROFILE" ]; then
+  PROFILE="$PRESELECTED_PROFILE"
+  printf 'Setup profile: %s\n' "$PROFILE_NAME"
+else
+  echo "1. Quick    2. Quick Developer    3. Custom"
+  read -r -p "Setup profile [1]: " PROFILE
+fi
+extra=()
+case "${PROFILE:-1}" in
+  1) ;;
+  2) extra=(git neovim tmux ripgrep fd jq openssh) ;;
+  3)
+    for package in git neovim tmux ghostty fish zsh python nodejs npm rust go docker; do
+      read -r -p "Install $package? [y/N]: " choice
+      case "$choice" in y|Y|yes) extra+=("$package");; esac
+    done ;;
+  *) echo "Choose profile 1, 2 or 3." >&2; exit 1 ;;
+esac
+read -r -p "Encrypt the system and home data with LUKS2? [y/N]: " choice
+LUKS=false
+case "$choice" in
+  y|Y|yes)
+    LUKS=true
+    if [ -e /dev/mapper/hemos-root ]; then
+      echo "The hemos-root mapping already exists. Reboot into a fresh live session."
+      exit 1
+    fi
+    echo "Choose a disk passphrase when cryptsetup prompts. The EFI boot partition stays readable."
+    ;;
+  ""|n|N|no) ;;
+  *) echo "Choose y or n."; exit 1 ;;
+esac
+if findmnt -rn --mountpoint /mnt >/dev/null; then
+  echo "Unmount the existing filesystem at /mnt first."
+  exit 1
+fi
 echo "WARNING: ALL DATA ON $DISK WILL BE DESTROYED."
 read -r -p "Type YES to proceed: " CONFIRM
 if [ "$CONFIRM" != "YES" ]; then
@@ -52,8 +136,7 @@ esac
 EFI_PART="${PART_PREFIX}1"
 ROOT_PART="${PART_PREFIX}2"
 
-echo "[1/7] Partitioning $DISK (GPT: 512M EFI + ext4 root)..."
-umount -R /mnt 2>/dev/null || true
+echo "[1/7] Partitioning $DISK (GPT: 512M EFI + system partition)..."
 wipefs -af "$DISK"
 parted -s "$DISK" \
   mklabel gpt \
@@ -63,23 +146,47 @@ parted -s "$DISK" \
 partprobe "$DISK"
 sleep 1
 
-echo "[2/7] Formatting $EFI_PART (FAT32) and $ROOT_PART (ext4)..."
-mkfs.fat -F32 -n HEMOS_EFI "$EFI_PART"
-mkfs.ext4 -F -L HEMOS_ROOT "$ROOT_PART"
+ROOT_DEVICE="$ROOT_PART"
+LUKS_UUID=""
+MAPPER_OPEN=false
+ROOT_MOUNTED=false
+cleanup_install_mounts() {
+  if "$ROOT_MOUNTED"; then
+    # pacstrap -K starts a GnuPG agent for the target keyring.
+    if [ -d /mnt/etc/pacman.d/gnupg ]; then
+      gpgconf --homedir /mnt/etc/pacman.d/gnupg --kill all || true
+    fi
+    umount -R /mnt || return
+    ROOT_MOUNTED=false
+  fi
+  if "$MAPPER_OPEN"; then
+    cryptsetup close hemos-root || return
+    MAPPER_OPEN=false
+  fi
+}
+trap cleanup_install_mounts EXIT
 
-mount "$ROOT_PART" /mnt
+if "$LUKS"; then
+  cryptsetup luksFormat --type luks2 "$ROOT_PART"
+  LUKS_UUID="$(cryptsetup luksUUID "$ROOT_PART")"
+  test -n "$LUKS_UUID"
+  cryptsetup open --type luks "$ROOT_PART" hemos-root
+  MAPPER_OPEN=true
+  ROOT_DEVICE=/dev/mapper/hemos-root
+fi
+
+echo "[2/7] Formatting $EFI_PART (FAT32) and $ROOT_DEVICE (ext4)..."
+mkfs.fat -F32 -n HEMOS_EFI "$EFI_PART"
+mkfs.ext4 -F -L HEMOS_ROOT "$ROOT_DEVICE"
+
+mount "$ROOT_DEVICE" /mnt
+ROOT_MOUNTED=true
 mkdir -p /mnt/boot
-mount "$EFI_PART" /mnt/boot
+mount -o umask=0077 "$EFI_PART" /mnt/boot
 
 echo "[3/7] Installing base Linux kernel + zero-bloat hemOS packages (pacstrap)..."
-pacstrap -K /mnt \
-  base linux linux-firmware sudo \
-  networkmanager openssh \
-  pipewire pipewire-pulse wireplumber \
-  seatd hyprland sway foot ghostty \
-  bubblewrap ttf-jetbrains-mono \
-  mesa vulkan-intel vulkan-radeon \
-  neovim tmux git ripgrep fd jq btop curl docker
+mapfile -t packages < /usr/share/hemos/install-packages
+pacstrap -K /mnt "${packages[@]}" "${extra[@]}"
 
 echo "[4/7] Generating fstab and system configuration..."
 genfstab -U /mnt >> /mnt/etc/fstab
@@ -90,39 +197,76 @@ cat > /mnt/etc/hosts <<EOF
 127.0.1.1 ${HOSTNAME}.localdomain ${HOSTNAME}
 EOF
 
-echo "[5/7] Installing Pure-Blood hemOS binary, session launcher, and Wayland desktop..."
-install -Dm755 /usr/local/bin/hemos /mnt/usr/local/bin/hemos
-install -Dm755 /usr/local/bin/hemos-session /mnt/usr/local/bin/hemos-session
-install -Dm644 /usr/share/wayland-sessions/hemos.desktop /mnt/usr/share/wayland-sessions/hemos.desktop
+echo "[5/7] Installing the hemOS desktop package..."
+install -Dm644 "/usr/share/hemos/$desktop_package" "/mnt/var/cache/pacman/pkg/$desktop_package"
+arch-chroot /mnt pacman -U --noconfirm -- "/var/cache/pacman/pkg/$desktop_package"
+
+# Trust the embedded release key and register the signed hemOS repository.
+install -Dm644 /usr/share/hemos/hemos-signing-key.asc /mnt/usr/share/hemos/hemos-signing-key.asc
+arch-chroot /mnt pacman-key --add /usr/share/hemos/hemos-signing-key.asc
+arch-chroot /mnt pacman-key --lsign-key 085DFE256418176EF313F2FB1472E88AC7D75424
+cat >> /mnt/etc/pacman.conf <<'REPOSITORY_EOF'
+
+[hemos]
+SigLevel = Required
+Server = https://hemos-packages.hookerhillstudios.com
+REPOSITORY_EOF
 
 echo "[6/7] Configuring user, timezone, services, and systemd-boot..."
-ROOT_UUID="$(blkid -s UUID -o value "$ROOT_PART")"
+ROOT_UUID="$(blkid -s UUID -o value "$ROOT_DEVICE")"
 
-arch-chroot /mnt /bin/bash -euo pipefail <<CHROOT_EOF
+cp -a /etc/skel/.config /mnt/etc/skel/
+arch-chroot /mnt useradd -m -G wheel,seat,video,audio -s /bin/bash "$USERNAME"
+printf '%s:%s\n' "$USERNAME" "$USERPASS" | arch-chroot /mnt chpasswd
+unset USERPASS
+
+arch-chroot /mnt /bin/bash -euo pipefail -s -- "$USERNAME" "$TIMEZONE" "$ROOT_UUID" "${PROFILE:-1}" "$LUKS_UUID" <<'CHROOT_EOF'
+USERNAME=$1
+TIMEZONE=$2
+ROOT_UUID=$3
+PROFILE=$4
+LUKS_UUID=$5
 ln -sf "/usr/share/zoneinfo/${TIMEZONE}" /etc/localtime
-hwclock --systohc
 sed -i 's/^#en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
 locale-gen
 echo "LANG=en_US.UTF-8" > /etc/locale.conf
 
-useradd -m -G wheel,seat,video,audio,docker -s /bin/bash "${USERNAME}"
-echo "root:${USERPASS}" | chpasswd
-echo "${USERNAME}:${USERPASS}" | chpasswd
 echo "%wheel ALL=(ALL:ALL) ALL" > /etc/sudoers.d/10-wheel
 chmod 440 /etc/sudoers.d/10-wheel
+printf "%s\n" "auth optional pam_gnome_keyring.so" "session optional pam_gnome_keyring.so auto_start" >> /etc/pam.d/login
 
-systemctl enable NetworkManager seatd systemd-timesyncd
+systemctl enable NetworkManager seatd bluetooth systemd-timesyncd
 
 # Auto-start hemOS on TTY1 login
 cat > "/home/${USERNAME}/.bash_profile" <<'PROFILE_EOF'
+[ -f ~/.bashrc ] && . ~/.bashrc
+export PATH="$HOME/.blood/bin:$PATH"
 if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then
   exec /usr/local/bin/hemos-session
 fi
 PROFILE_EOF
 chown "${USERNAME}:${USERNAME}" "/home/${USERNAME}/.bash_profile"
 
-# Initialize ~/.config/hemos/ (hyprland.conf, sway.conf, ghostty.conf, tmux.conf, nvim-theme.lua)
-su - "${USERNAME}" -c "/usr/local/bin/hemos init-session" || true
+# Use server-side decorations for Chromium on first launch.
+install -d -m700 -o "$USERNAME" -g "$USERNAME" "/home/$USERNAME/.config/chromium/Default"
+printf '%s\n' '{"browser":{"custom_chrome_frame":false}}' > "/home/$USERNAME/.config/chromium/Default/Preferences"
+chown -R "$USERNAME:$USERNAME" "/home/$USERNAME/.config"
+if [ "$PROFILE" = 2 ]; then
+  install -d -m700 -o "$USERNAME" -g "$USERNAME" "/home/$USERNAME/.config/hemos"
+  (umask 077; printf '%s\n' nvim foot bash > "/home/$USERNAME/.config/hemos/dev-defaults")
+  chown "$USERNAME:$USERNAME" "/home/$USERNAME/.config/hemos/dev-defaults"
+fi
+runuser -l "$USERNAME" -c '/usr/local/bin/hemos init-session'
+update-desktop-database /usr/share/applications
+
+# Rebuild both presets with the systemd unlock prompt for an encrypted root.
+CRYPT_OPTIONS=""
+if [ -n "$LUKS_UUID" ]; then
+  sed -i -E 's/^HOOKS=\(.*\)$/HOOKS=(base systemd autodetect microcode modconf kms keyboard sd-vconsole block sd-encrypt filesystems fsck)/' /etc/mkinitcpio.conf
+  grep -q '^HOOKS=.* sd-encrypt ' /etc/mkinitcpio.conf
+  mkinitcpio -P
+  CRYPT_OPTIONS="rd.luks.name=${LUKS_UUID}=hemos-root "
+fi
 
 # Install UEFI systemd-boot
 bootctl install
@@ -137,12 +281,13 @@ cat > /boot/loader/entries/hemos.conf <<ENTRY_EOF
 title   hemOS (Linux + Pure Blood)
 linux   /vmlinuz-linux
 initrd  /initramfs-linux.img
-options root=UUID=${ROOT_UUID} rw quiet loglevel=3
+options ${CRYPT_OPTIONS}root=UUID=${ROOT_UUID} rw quiet loglevel=3
 ENTRY_EOF
 CHROOT_EOF
 
 echo "[7/7] Finishing up..."
-umount -R /mnt
+cleanup_install_mounts
+trap - EXIT
 echo
 echo "✓ hemOS installed cleanly to $DISK!"
 echo "  Remove the installation media and run: reboot"

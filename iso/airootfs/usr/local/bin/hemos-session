@@ -1,23 +1,23 @@
 #!/usr/bin/env sh
-# hemOS Wayland Desktop Session Launcher (uses start-hyprland + Lua on GPU, Sway+pixman on software)
 set -eu
 
+export PATH="$HOME/.blood/bin:$PATH"
+export SSH_AUTH_SOCK="$XDG_RUNTIME_DIR/hemos-ssh-agent.sock"
+systemctl --user start hemos-ssh-agent.service || true
 export XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=hemOS
 export MOZ_ENABLE_WAYLAND=1
 export QT_QPA_PLATFORM=wayland
+export WLR_RENDERER_ALLOW_SOFTWARE=1
 
-# Ensure ~/.config/hemos/{hyprland.lua,sway.conf,ghostty.conf,foot.ini,tmux.conf,nvim-theme.lua} exist
-hemos init-session >/dev/null 2>&1 || true
-
-if [ -e /dev/dri/renderD128 ]; then
-  if command -v start-hyprland >/dev/null 2>&1; then
-    exec start-hyprland -- -c "${HOME}/.config/hemos/hyprland.lua"
-  elif command -v Hyprland >/dev/null 2>&1; then
-    exec Hyprland -c "${HOME}/.config/hemos/hyprland.lua"
-  fi
+systemctl --user start --no-block pipewire.service wireplumber.service || true
+mkdir -p -- "$HOME/Work" "$HOME/Projects" "$HOME/Images" "$HOME/Videos" "$HOME/Documents" || true
+if [ ! -e "$HOME/.local/share/hemos/starter-installed" ] && [ -d /usr/share/hemos/starter ]; then
+  mkdir -p "$HOME/.local/share/hemos"
+  cp -n /usr/share/hemos/starter/Welcome-to-hemOS.md "$HOME/Documents/" &&
+  cp -n /usr/share/hemos/starter/hemOS-wallpaper.jpg "$HOME/Images/" &&
+  cp -n /usr/share/hemos/starter/hemOS-preview.mp4 "$HOME/Videos/" &&
+  touch "$HOME/.local/share/hemos/starter-installed"
 fi
-
-export WLR_RENDERER=pixman
-export WLR_NO_HARDWARE_CURSORS=1
-export LIBSEAT_BACKEND=logind
-exec sway --unsupported-gpu -c "${HOME}/.config/hemos/sway.conf"
+hemos init-session
+exec /usr/local/bin/hemos-compositor

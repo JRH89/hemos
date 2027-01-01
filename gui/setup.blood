@@ -1,0 +1,365 @@
+namespace hemos_gui
+
+@derive(Copy, Eq)
+priv enum SetupTab { Defaults, Packages, Identity, Environment, Backup }
+
+@derive(Eq)
+priv enum SetupMsg {
+    Tab { value: SetupTab }
+    Choose { group: u64, value: str }
+    Profile { value: str }
+    Repo { value: str }
+    Toggle { index: u64 }
+    BloodTools
+    ApplyDefaults
+    LoadProfile
+    Reload
+    AgentLogin
+    GithubLogin
+    Backup
+    Restore
+    ApplyPackages
+    Font { value: str }
+    Shortcuts { value: str }
+    PackageQuery { value: str }
+    PackageAction { value: str }
+    PackagePick { value: str }
+    IdentityAction { value: str }
+    Scope { value: str }
+    Variable { value: str }
+    EnvValue { value: str }
+    EnvAction { value: str }
+    Name { value: str }
+    Email { value: str }
+    SaveGit
+    Ssh
+    Quit
+}
+
+priv struct SetupState {
+    palette: hemos.ThemePalette
+    selected: Vec<bool>
+    tab: SetupTab = .Defaults
+    defaults: Vec<str> = ["nano", "foot", "bash", "chromium", "none"]
+    installed: Vec<str> = []
+    profiles: Vec<str> = []
+    profile: str = ""
+    repo: str = ""
+    blood_tools: bool = false
+    name: str = ""
+    email: str = ""
+    font: str = "jetbrains"
+    shortcuts: str = "standard"
+    query: str = ""
+    results: Vec<str> = []
+    scope: str = "user"
+    variable: str = ""
+    env_value: str = ""
+    notice: str = ""
+}
+
+priv fn setup_packages() -> Vec<str> {
+    ["git", "neovim", "nano", "tmux", "ghostty", "fish", "zsh", "python", "nodejs", "npm", "rust", "go", "docker", "openssh"]
+}
+
+priv fn setup_output(args: Vec<str>) -> Vec<str> needs { std.sys.Process } {
+    setup_command_output("hemos-dev-setup", args)
+}
+
+priv fn setup_command_output(command: str, args: Vec<str>) -> Vec<str> needs { std.sys.Process } {
+    let cmd = std.sys.command(command)
+    cmd.args = args.clone()
+    let .Some(out) = (try std.sys.Process.run(cmd)).ok() else { return [] }
+    let lines: Vec<str> = []
+    for line in out.stdout.trim().lines() {
+        if !line.is_empty() { lines.push(line.clone()) }
+    }
+    lines
+}
+
+priv fn setup_terminal(args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("sh")
+    cmd.args = ["-c", "nohup hemos-terminal --hold -- \"$$@\" >/dev/null 2>&1 &", "sh"]
+    for arg in args { cmd.args.push(arg.clone()) }
+    let result: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    result.is_some()
+}
+
+priv fn load_setup(mut s: SetupState) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    let font = read_txt("$home/.config/hemos/terminal-font").trim()
+    s.font = if font == "fira" || font == "cascadia" || font == "geist" { font } else { "jetbrains" }
+    let defaults = setup_output(["defaults"])
+    if defaults.len() == 5 { s.defaults = move defaults }
+    let shortcuts = setup_command_output("hemos-workspace", ["shortcuts"])
+    if shortcuts.len() == 1 { s.shortcuts = shortcuts[0].clone() }
+    s.installed = setup_output(["choices"])
+    s.profiles = setup_output(["profiles"])
+    let name = setup_command_output("git", ["config", "--global", "--get", "user.name"])
+    let email = setup_command_output("git", ["config", "--global", "--get", "user.email"])
+    s.name = if name.len() == 1 { name[0].clone() } else { "" }
+    s.email = if email.len() == 1 { email[0].clone() } else { "" }
+}
+
+priv fn setup_choices(s: SetupState, group: u64, title: str, options: [str], button: ui.StyleId, mut v: ui.View<SetupMsg>) {
+    v.row("row-$group", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
+        v.row("label", ui.Box { w: .Fixed(85.0) }) { mut v => v.text("text", title, button) }
+        for option in options {
+            let value = option.clone()
+            let installed = s.installed.contains(value)
+            if group != 4 || value == "none" || installed || s.defaults[group] == value {
+                let current = s.defaults[group] == value
+                let name = if value == "none" || installed { value.clone() } else if group == 4 { "$value (missing)" } else { "$value (install)" }
+                let label = if current { "✓ $name" } else { name }
+                v.toggle_on_styled("choice-$value", label, current, button,
+                    { _ => .Choose { group, value: value.clone() } })
+            }
+        }
+    }
+}
+
+priv fn draw_setup(s: SetupState, mut v: ui.View<SetupMsg>) {
+    let root = desk_surface(mut v, s.palette)
+    let button = desk_button(mut v, s.palette)
+    v.col("root", ui.Box { w: .Fill, h: .Fill, style: root, gap: 12.0 }) { mut v =>
+        v.row("tabs", ui.Box { gap: 8.0 }) { mut v =>
+            v.toggle_on_styled("defaults", "Defaults", s.tab == .Defaults, button, { _ => .Tab { value: .Defaults } })
+            v.toggle_on_styled("packages", "Packages", s.tab == .Packages, button, { _ => .Tab { value: .Packages } })
+            v.toggle_on_styled("identity", "Git & SSH", s.tab == .Identity, button, { _ => .Tab { value: .Identity } })
+            v.toggle_on_styled("environment", "Variables & Secrets", s.tab == .Environment, button, { _ => .Tab { value: .Environment } })
+            v.toggle_on_styled("backup", "GitHub backup", s.tab == .Backup, button, { _ => .Tab { value: .Backup } })
+        }
+        match s.tab {
+            .Defaults => {
+                setup_choices(s, 0, "Editor", ["nano", "nvim"], button, mut v)
+                setup_choices(s, 1, "Terminal", ["foot", "ghostty"], button, mut v)
+                setup_choices(s, 2, "Shell", ["bash", "zsh", "fish"], button, mut v)
+                setup_choices(s, 3, "Browser", ["chromium", "firefox"], button, mut v)
+                setup_choices(s, 4, "Agent", ["none", "codex", "claude", "gemini", "opencode"], button, mut v)
+                if s.defaults[4] != "none" && s.installed.contains(s.defaults[4]) {
+                    v.button_styled("agent-login", "Sign in to selected agent", button, .AgentLogin)
+                }
+                v.row("fonts", ui.Box { gap: 7.0 }) { mut v =>
+                    v.text("label", "Terminal font", button)
+                    let keys: Vec<str> = ["jetbrains", "fira", "cascadia", "geist"]
+                    let labels: Vec<str> = ["JetBrains", "Fira Code", "Cascadia", "Geist Mono"]
+                    for i in 0..keys.len() {
+                        let value = keys[i].clone()
+                        v.toggle_on_styled("font-$i", labels[i], s.font == value, button, { _ => .Font { value: value.clone() } })
+                    }
+                }
+                v.row("shortcuts", ui.Box { gap: 8.0 }) { mut v =>
+                    v.toggle_on_styled("standard", "Standard shortcuts", s.shortcuts == "standard", button, { _ => .Shortcuts { value: "standard" } })
+                    v.toggle_on_styled("letters", "Letter shortcuts (Super + S, D, F, W)", s.shortcuts == "letters", button, { _ => .Shortcuts { value: "letters" } })
+                }
+                v.toggle_on_styled("blood-tools", if s.blood_tools { "✓ Install Blood and Bloodbank" } else { "Install Blood and Bloodbank" }, s.blood_tools, button, { _ => .BloodTools })
+                v.row("profile", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    v.field("profile-name", "Profile name (optional)", s.profile, ui.FieldSpec {}, { move value => .Profile { value: move value } })
+                    v.button_styled("load", "Load profile", button, .LoadProfile)
+                }
+                if !s.profiles.is_empty() { v.text("saved-profiles", "Saved profiles: ${std.text.join(s.profiles, ", ")}", button) }
+                v.row("apply", ui.Box { gap: 8.0 }) { mut v =>
+                    v.button_styled("save", "Review and apply defaults", button, .ApplyDefaults)
+                    v.button_styled("refresh", "Reload saved settings", button, .Reload)
+                }
+            }
+            .Packages => {
+                v.field("package-query", "Package name or search term", s.query, ui.FieldSpec {}, { move value => .PackageQuery { value: move value } })
+                v.row("package-actions", ui.Box { gap: 8.0 }) { mut v =>
+                    for action in ["search", "install", "remove", "update"] {
+                        let label = match action { "search" => "Search", "install" => "Install", "remove" => "Remove", _ => "Update system" }
+                        v.button_styled("action-$action", label, button, .PackageAction { value: action.clone() })
+                    }
+                }
+                v.scroll("package-list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    for result in s.results {
+                        let parts = result.split("\t")
+                        if parts.len() == 2 {
+                            v.button_styled("result-${parts[0]}", "${parts[0]}  ·  ${parts[1]}", button, .PackagePick { value: parts[0].clone() })
+                        }
+                    }
+                    let packages = setup_packages()
+                    let columns: Vec<ui.GridTrack> = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
+                    v.grid("packages", ui.Box { w: .Fill, gap: 6.0 }, columns.view_of()) { mut v =>
+                        for i in 0..packages.len() {
+                            v.toggle_on_styled("pkg-$i", packages[i], s.selected[i], button, { _ => .Toggle { index: i } })
+                        }
+                    }
+                    v.button_styled("install", "Review and install selected packages", button, .ApplyPackages)
+                }
+            }
+            .Identity => {
+                v.field("name", "Name", s.name, ui.FieldSpec {}, { move value => .Name { value: move value } })
+                v.field("email", "Email", s.email, ui.FieldSpec {}, { move value => .Email { value: move value } })
+                v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+                    v.button_styled("save", "Save Git identity", button, .SaveGit)
+                    v.button_styled("ssh", "Generate SSH key", button, .Ssh)
+                    v.button_styled("copy", "Copy public key", button, .IdentityAction { value: "ssh-copy" })
+                    v.button_styled("add", "Unlock key for this session", button, .IdentityAction { value: "ssh-add" })
+                }
+                v.row("github", ui.Box { gap: 8.0 }) { mut v =>
+                    v.button_styled("register", "GitHub SSH settings", button, .IdentityAction { value: "ssh-register" })
+                    v.button_styled("test", "Test GitHub SSH", button, .IdentityAction { value: "ssh-test" })
+                }
+            }
+            .Environment => {
+                v.field("scope", "user or absolute project directory", s.scope, ui.FieldSpec {}, { move value => .Scope { value: move value } })
+                v.field("variable", "Variable name", s.variable, ui.FieldSpec {}, { move value => .Variable { value: move value } })
+                v.field("value", "Nonsecret value", s.env_value, ui.FieldSpec {}, { move value => .EnvValue { value: move value } })
+                v.row("environment-actions", ui.Box { gap: 8.0 }) { mut v =>
+                    v.button_styled("list", "List variables", button, .EnvAction { value: "env-list" })
+                    v.button_styled("save", "Save variable", button, .EnvAction { value: "env-save" })
+                    v.button_styled("delete", "Remove variable", button, .EnvAction { value: "env-delete" })
+                }
+                v.row("secret-actions", ui.Box { gap: 8.0 }) { mut v =>
+                    v.button_styled("save", "Set secret in keyring", button, .EnvAction { value: "secret-save" })
+                    v.button_styled("delete", "Remove secret", button, .EnvAction { value: "secret-delete" })
+                }
+                v.text("usage", "User variables load in new shells. Project variables and secrets are loaded per command with hemos-workspace.", button)
+            }
+            .Backup => {
+                v.text("scope", "Back up hemOS developer preferences and named profiles.", button)
+                v.text("privacy", "Credentials and personal dotfiles stay on this machine.", button)
+                v.button_styled("github-login", "Connect GitHub", button, .GithubLogin)
+                v.field("repo", "Private repository (owner/repo)", s.repo, ui.FieldSpec {}, { move value => .Repo { value: move value } })
+                v.row("backup-actions", ui.Box { gap: 8.0 }) { mut v =>
+                    v.button_styled("upload", "Review backup", button, .Backup)
+                    v.button_styled("download", "Restore profiles", button, .Restore)
+                }
+                v.text("optional", "Backup runs only when you choose it.", button)
+                v.text("project-scope", "Project variable: ${s.scope} / ${s.variable}. Choose it in Variables & Secrets.", button)
+                v.row("project-backup-actions", ui.Box { gap: 8.0 }) { mut v =>
+                    v.button_styled("project-upload", "Back up selected project variable", button, .EnvAction { value: "project-backup" })
+                    v.button_styled("project-download", "Restore selected project variable", button, .EnvAction { value: "project-restore" })
+                }
+            }
+        }
+        if !s.notice.is_empty() { v.text("notice", s.notice, button) }
+    }
+    v.key(.Escape, ui.Mods {}, .Quit)
+}
+
+priv fn run_setup() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    let state = SetupState { palette: read_native_palette(), selected: Vec.filled(setup_packages().len(), false) }
+    load_setup(mut state)
+    ui.app.run("hemOS Setup", 790.0, 650.0, move state, draw_setup,
+        { mut s, move msg, mut cmds =>
+            let backup = msg == .Backup
+            match move msg {
+                .Tab { value } => { s.tab = value; s.notice = "" }
+                .Choose { group, value } => s.defaults[group] = move value
+                .Profile { value } => s.profile = move value
+                .Repo { value } => s.repo = move value
+                .Font { value } => {
+                    let home = std.sys.Env.var("HOME") ?? "/tmp"
+                    let directory = "$home/.config/hemos"
+                    let _ = (try std.sys.Fs.make_dir_all(directory)).ok()
+                    let bytes = std.bytes.of_str("$value\n")
+                    if (try std.sys.Fs.write_atomic("$directory/terminal-font", bytes.view_of())).is_ok() {
+                        s.font = move value
+                        s.notice = "Font saved. Open a new terminal to use it."
+                    } else { s.notice = "Could not save font." }
+                }
+                .Shortcuts { value } => {
+                    let command = std.sys.command("hemos-workspace")
+                    command.args = ["shortcuts", value.clone()]
+                    let result: Option<std.sys.Output> = try std.sys.Process.run(command)
+                    if result.is_some() { s.shortcuts = move value }
+                    s.notice = if result.is_some() { "Shortcut preset saved. Restart the desktop session to use it." } else { "Could not save shortcut preset." }
+                }
+                .PackageQuery { value } => s.query = move value
+                .PackagePick { value } => s.query = move value
+                .PackageAction { value } => {
+                    if value == "search" {
+                        s.results = setup_command_output("hemos-workspace", ["search", s.query.trim()])
+                        s.notice = if s.results.is_empty() { "No matches in the local package index. Update system to refresh it." } else { "Showing up to eight matches." }
+                    } else {
+                        let args: Vec<str> = ["hemos-workspace", value.clone()]
+                        if value != "update" { args.push(s.query.trim()) }
+                        s.notice = if setup_terminal(args) { "Review the package transaction in the terminal." } else { "Could not open the transaction terminal." }
+                    }
+                }
+                .IdentityAction { value } => {
+                    if value == "ssh-register" {
+                        if !setup_terminal(["hemos-browser", "https://github.com/settings/keys"]) { s.notice = "Could not open browser." }
+                    } else if !setup_terminal(["hemos-workspace", value.clone()]) { s.notice = "Could not open the SSH terminal." }
+                }
+                .Scope { value } => s.scope = move value
+                .Variable { value } => s.variable = move value
+                .EnvValue { value } => s.env_value = move value
+                .EnvAction { value } => {
+                    if value == "project-backup" || value == "project-restore" {
+                        s.notice = if setup_terminal(["hemos-profile-backup", value.clone(), s.repo.trim(), s.scope.trim(), s.variable.trim()]) { "Review the selected variable in the terminal." } else { "Could not open the backup terminal." }
+                    } else if value == "env-list" {
+                        let names = setup_command_output("hemos-workspace", ["env-list", s.scope.trim()])
+                        s.notice = if names.is_empty() { "No variables found for that scope." } else { std.text.join(names, ", ") }
+                    } else if value == "env-save" || value == "env-delete" {
+                        let command = std.sys.command("hemos-workspace")
+                        command.args = [value.clone(), s.scope.trim(), s.variable.trim()]
+                        if value == "env-save" { command.args.push(s.env_value.clone()) }
+                        let result: Option<std.sys.Output> = try std.sys.Process.run(command)
+                        s.notice = if result.is_some() { "Variable settings saved." } else { "Check the scope and variable name." }
+                        if result.is_some() { s.env_value = "" }
+                    } else {
+                        s.notice = if setup_terminal(["hemos-workspace", value.clone(), s.scope.trim(), s.variable.trim()]) { "Continue in the terminal." } else { "Could not open the secrets terminal." }
+                    }
+                }
+                .Toggle { index } => s.selected[index] = !s.selected[index]
+                .BloodTools => s.blood_tools = !s.blood_tools
+                .ApplyDefaults => {
+                    let args: Vec<str> = ["hemos-dev-setup", "configure"]
+                    for value in s.defaults { args.push(value.clone()) }
+                    args.push(if s.blood_tools { "yes" } else { "no" })
+                    args.push(s.profile.trim())
+                    s.notice = if setup_terminal(args) { "Finish applying defaults in the terminal." } else { "Could not open the setup terminal." }
+                }
+                .LoadProfile => {
+                    let defaults = setup_output(["profile", s.profile.trim()])
+                    if defaults.len() == 5 {
+                        s.defaults = move defaults
+                        s.notice = "Profile loaded. Review and apply to activate it."
+                    } else { s.notice = "Enter the name of a saved profile." }
+                }
+                .Reload => { load_setup(mut s); s.notice = "Loaded saved defaults." }
+                .AgentLogin => {
+                    if !setup_terminal(["hemos-dev-setup", "sign-in", s.defaults[4].clone()]) { s.notice = "Could not open sign-in." }
+                }
+                .GithubLogin => {
+                    if !setup_terminal(["hemos-dev-setup", "github-login"]) { s.notice = "Could not open GitHub sign-in." }
+                }
+                .Backup | .Restore => {
+                    let action = if backup { "backup" } else { "restore" }
+                    if s.repo.trim().is_empty() { s.notice = "Enter an existing private repository." }
+                    else if setup_terminal(["hemos-dev-setup", action, s.repo.trim()]) { s.notice = "Continue in the terminal." }
+                    else { s.notice = "Could not open the backup terminal." }
+                }
+                .ApplyPackages => {
+                    let packages = setup_packages()
+                    let args: Vec<str> = ["hemos-workspace", "install-selected"]
+                    for i in 0..packages.len() {
+                        if s.selected[i] { args.push(packages[i].clone()) }
+                    }
+                    if args.len() == 2 { s.notice = "Select at least one package." }
+                    else if !setup_terminal(args) { s.notice = "Could not open the packages terminal." }
+                }
+                .Name { value } => s.name = move value
+                .Email { value } => s.email = move value
+                .SaveGit => {
+                    if s.name.trim().is_empty() || s.email.trim().is_empty() { s.notice = "Enter your Git name and email" }
+                    else {
+                        let name = std.sys.command("git")
+                        name.args = ["config", "--global", "--", "user.name", s.name.clone()]
+                        let n: Option<std.sys.Output> = try std.sys.Process.run(name)
+                        let email = std.sys.command("git")
+                        email.args = ["config", "--global", "--", "user.email", s.email.clone()]
+                        let e: Option<std.sys.Output> = try std.sys.Process.run(email)
+                        s.notice = if n.is_some() && e.is_some() { "Git identity saved" } else { "Could not save Git identity. Check that Git is installed." }
+                    }
+                }
+                .Ssh => {
+                    if !setup_terminal(["hemos-workspace", "ssh-generate"]) { s.notice = "Could not open SSH setup." }
+                }
+                .Quit => cmds.quit()
+            }
+        })
+}

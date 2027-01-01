@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mapfile -t defaults < <(hemos-dev-setup defaults)
+export EDITOR="/usr/bin/${defaults[0]:-nano}"
+export VISUAL="$EDITOR"
+export SHELL="/usr/bin/${defaults[2]:-bash}"
+export PATH="$HOME/.blood/bin:$PATH"
+[[ -x $EDITOR ]] || { export EDITOR=/usr/bin/nano; export VISUAL="$EDITOR"; }
+[[ -x $SHELL ]] || export SHELL=/usr/bin/bash
+[[ -x /usr/bin/${defaults[1]:-foot} ]] || defaults[1]=foot
+
+font=$(cat "$HOME/.config/hemos/terminal-font" 2>/dev/null || true)
+case "$font" in
+    fira) family="FiraCode Nerd Font Mono" ;;
+    cascadia) family="CaskaydiaCove Nerd Font Mono" ;;
+    geist) family="GeistMono Nerd Font Mono" ;;
+    *) family="JetBrainsMono Nerd Font Mono" ;;
+esac
+
+hold=false
+if [[ ${1:-} == --hold ]]; then hold=true; shift; fi
+if [[ ${1:-} == -- ]]; then shift; fi
+if (( $# == 0 )); then set -- hemos-workspace env-run user "$SHELL"; fi
+
+
+case "${defaults[1]:-foot}" in
+    ghostty)
+        options=("--config-file=$HOME/.config/hemos/ghostty.conf" "--font-family=$family")
+        if "$hold"; then options+=(--wait-after-command=true); fi
+        exec ghostty "${options[@]}" -e "$@"
+        ;;
+    *)
+        options=(-c "$HOME/.config/hemos/foot.ini" -o "main.font=$family:size=12")
+        if "$hold"; then options+=(-H); fi
+        exec foot "${options[@]}" -- "$@"
+        ;;
+esac

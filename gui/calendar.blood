@@ -1,0 +1,151 @@
+namespace hemos_gui
+
+@derive(Eq)
+priv enum CalendarMsg { Previous, Next, Today, Select { day: u64 }, Draft { value: str }, Add, Toggle { index: u64 }, Quit }
+
+priv struct CalendarState {
+    palette: hemos.ThemePalette
+    month: str = ""
+    title: str = ""
+    first: u64 = 0
+    days: u64 = 0
+    today: u64 = 0
+    selected: u64 = 1
+    draft: str = ""
+    tasks: Vec<str> = []
+    directory: str = ""
+    notice: str = ""
+}
+
+priv fn load_month(mut s: CalendarState, relative: str) needs { std.sys.Process } {
+    let now = run_sh_out("date +%Y-%m-%d")
+    if now.len() != 10 { return }
+    let current = now[0..7]
+    let day = std.num.parse_u64(now[8..10]) ?? 0
+    let base = if relative.is_empty() { "$current-01" } else { "${s.month}-01 $relative" }
+    let command = std.sys.command("date")
+    command.args = ["-d", base, "+%Y-%m|%B %Y|%u"]
+    let .Some(output) = (try std.sys.Process.run(command)).ok() else { return }
+    let fields = output.stdout.trim().split("|")
+    if fields.len() != 3 { return }
+    let month = fields[0].clone()
+    let last = run_sh_out("date -d '$month-01 +1 month -1 day' +%d")
+    s.month = month
+    s.title = fields[1].clone()
+    s.first = (std.num.parse_u64(fields[2]) ?? 1) - 1
+    s.days = std.num.parse_u64(last) ?? 0
+    s.today = if s.month == current { day } else { 0 }
+}
+
+priv fn draw_calendar(s: CalendarState, mut v: ui.View<CalendarMsg>) {
+    let surface = desk_surface(mut v, s.palette)
+    let button = desk_button(mut v, s.palette)
+    let text = v.style(ui.Style { color: .Some(theme_color(s.palette.text)), font: ui.Font { size_pt: 14.0 } })
+    let muted = v.style(ui.Style { color: .Some(theme_color(s.palette.muted)), font: ui.Font { size_pt: 12.0 } })
+    let accent = v.style(ui.Style { color: .Some(theme_color(s.palette.accent)), font: ui.Font { size_pt: 16.0 } })
+    let names: Vec<str> = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    v.col("calendar", ui.Box { style: surface, w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        v.row("navigation", ui.Box { w: .Fill, gap: 9.0, align: .Center }) { mut v =>
+            v.button_styled("previous", "‹", button, .Previous)
+            v.button_styled("next", "›", button, .Next)
+            v.text("month", s.title, accent)
+            v.button_styled("today", "Today", button, .Today)
+        }
+        v.row("weekdays", ui.Box { w: .Fill }) { mut v =>
+            for col in 0..7 {
+                v.row("weekday-$col", ui.Box { w: .Fill, justify: .Center }) { mut v =>
+                    v.text("label", names[col], muted)
+                }
+            }
+        }
+        for row in 0..6 {
+            v.row("week-$row", ui.Box { w: .Fill, h: .Fixed(49.0) }) { mut v =>
+                for col in 0..7 {
+                    let slot = row * 7 + col
+                    let day = if slot < s.first { 0 } else { slot - s.first + 1 }
+                    let label = if day == 0 || day > s.days { "" } else { "$day" }
+                    v.row("date-$col", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }) { mut v =>
+                        if !label.is_empty() {
+                            v.button_styled("number", label, if day == s.selected { accent } else { button }, .Select { day })
+                        }
+                    }
+                }
+            }
+        }
+        v.text("agenda", "Tasks for ${s.month}-${s.selected}", text)
+        v.row("task-entry", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            v.field("draft", "New task", s.draft, ui.FieldSpec {}, { move value => .Draft { value: move value } })
+            v.button_styled("add", "Add", button, .Add)
+        }
+        v.scroll("tasks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("list", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                if s.tasks.is_empty() { v.text("empty", "No tasks for this day", muted) }
+                for i in 0..s.tasks.len() {
+                    let row = s.tasks[i]
+                    let mark = if row.starts_with("1 ") { "✓" } else { "○" }
+                    v.button_box("task-$i", "$mark ${row[2..row.len()]}", .Fill, .Hug, button, .Toggle { index: i })
+                }
+            }
+        }
+        if !s.notice.is_empty() { v.text("notice", s.notice, muted) }
+    }
+    v.key(.Escape, ui.Mods {}, .Quit)
+    v.key(.Left, ui.Mods {}, .Previous)
+    v.key(.Right, ui.Mods {}, .Next)
+}
+
+priv fn task_path(s: CalendarState) -> str {
+    "${s.directory}/${s.month}-${s.selected}.tasks"
+}
+
+priv fn load_tasks(mut s: CalendarState) needs { std.sys.Fs } {
+    s.tasks = read_txt(task_path(s)).lines().filter { row => row.starts_with("0 ") || row.starts_with("1 ") }
+    s.notice = ""
+}
+
+priv fn save_tasks(mut s: CalendarState, tasks: Vec<str>) -> bool needs { std.sys.Fs } {
+    let _ = (try std.sys.Fs.make_dir_all(s.directory)).ok()
+    let bytes = std.bytes.of_str(std.text.join(tasks, "\n"))
+    if (try std.sys.Fs.write_atomic(task_path(s), bytes.view_of())).is_ok() {
+        s.tasks = tasks.clone()
+        s.notice = ""
+        return true
+    }
+    s.notice = "Could not save tasks"
+    false
+}
+
+priv fn run_calendar() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    let state = CalendarState { palette: read_native_palette(), directory: "$home/.local/share/hemos/calendar" }
+    load_month(mut state, "")
+    state.selected = std.num.max(state.today, 1)
+    load_tasks(mut state)
+    ui.app.run("hemOS Calendar", 620.0, 610.0, move state, draw_calendar,
+        { mut s, move msg, mut cmds =>
+            match move msg {
+                .Previous => { load_month(mut s, "-1 month"); s.selected = 1; load_tasks(mut s) }
+                .Next => { load_month(mut s, "+1 month"); s.selected = 1; load_tasks(mut s) }
+                .Today => { load_month(mut s, ""); s.selected = std.num.max(s.today, 1); load_tasks(mut s) }
+                .Select { day } => { s.selected = day; load_tasks(mut s) }
+                .Draft { value } => s.draft = move value
+                .Add => {
+                    let title = s.draft.trim()
+                    if title.is_empty() || title.contains("\n") || title.contains("\r") { return }
+                    load_tasks(mut s)
+                    let tasks = s.tasks.clone()
+                    tasks.push("0 $title")
+                    if save_tasks(mut s, tasks) { s.draft = "" }
+                }
+                .Toggle { index } => {
+                    if index >= s.tasks.len() { return }
+                    let tasks = s.tasks.clone()
+                    let row = tasks[index].clone()
+                    let flag = if row.starts_with("1 ") { "0" } else { "1" }
+                    tasks[index] = "$flag ${row[2..row.len()]}"
+                    let _ = save_tasks(mut s, tasks)
+                }
+                .Quit => cmds.quit()
+            }
+        })
+}

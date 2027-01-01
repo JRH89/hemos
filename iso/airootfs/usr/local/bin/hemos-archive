@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+import os
+import stat
+import sys
+import tempfile
+import zipfile
+from pathlib import Path, PurePosixPath
+
+action, argument = sys.argv[1:]
+source = Path(argument)
+if action == "create":
+    destination = source.with_name(source.name + ".zip")
+    with destination.open("xb") as output:
+        try:
+            with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                if source.is_symlink():
+                    raise ValueError("Symbolic links are not supported")
+                paths = sorted(source.rglob("*")) if source.is_dir() else [source]
+                for path in paths:
+                    if path.is_symlink():
+                        raise ValueError("Symbolic links are not supported")
+                    archive.write(path, path.relative_to(source.parent))
+        except BaseException:
+            destination.unlink(missing_ok=True)
+            raise
+elif action == "extract":
+    destination = source.with_name(source.stem + "-extracted")
+    destination.mkdir()
+    try:
+        with zipfile.ZipFile(source) as archive:
+            entries = archive.infolist()
+            if len(entries) > 10000 or sum(entry.file_size for entry in entries) > 2 * 1024**3:
+                raise ValueError("Archive exceeds extraction limits")
+            for entry in entries:
+                path = PurePosixPath(entry.filename)
+                mode = entry.external_attr >> 16
+                if path.is_absolute() or ".." in path.parts or stat.S_ISLNK(mode):
+                    raise ValueError("Unsafe archive entry")
+            archive.extractall(destination)
+    except BaseException:
+        import shutil
+        shutil.rmtree(destination)
+        raise
+else:
+    raise ValueError("Unknown archive operation")

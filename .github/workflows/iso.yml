@@ -45,7 +45,7 @@ jobs:
           docker run --rm --privileged \
             -v "$PWD:/work" -w /work \
             archlinux:latest bash -euo pipefail -c '
-              pacman -Syu --noconfirm --needed archiso
+              pacman -Syu --noconfirm --needed archiso gcc make pkgconf wlroots0.20 wayland-protocols libpng
               HEMOS_BIN=/work/hemos HEMOS_ISO_OUT=/work/out /work/iso/build-iso.sh
             '
           ls -lh out/hemos-*.iso
@@ -56,6 +56,7 @@ jobs:
           name: hemos-live-iso-x86_64
           path: |
             out/hemos-*.iso
+            out/hemos-desktop-*.pkg.tar.zst
             /tmp/verify-launcher.png
             /tmp/verify-bar.png
             /tmp/verify-hub.png

@@ -11,6 +11,8 @@ pub struct ThemePalette {
     pub accent: str
     pub green: str
     pub amber: str
+    pub blue: str
+    pub violet: str
     pub gap_px: u64
     pub bar_height_px: u64
 }
@@ -48,22 +50,34 @@ pub fn theme_palette(t: DesktopTheme) -> ThemePalette {
     match t {
         .Obsidian => ThemePalette {
             name: "obsidian", bg: "#0b0c0e", surface: "#121418", border: "#242832"
-            text: "#e6e8ec", muted: "#7c8496", accent: "#d9485f", green: "#4ade80", amber: "#fbbf24"
+            text: "#e6e8ec", muted: "#7c8496", accent: "#d9485f", green: "#4ade80", amber: "#fbbf24", blue: "#7eb6f7", violet: "#c4a0fa"
             gap_px: 10, bar_height_px: 30
         }
         .Dusk => ThemePalette {
             name: "dusk", bg: "#0f0a0c", surface: "#171013", border: "#332229"
-            text: "#f1e8ec", muted: "#8c747e", accent: "#e11d48", green: "#4ade80", amber: "#fbbf24"
+            text: "#f1e8ec", muted: "#8c747e", accent: "#e11d48", green: "#4ade80", amber: "#ffc078", blue: "#8bc9d4", violet: "#e6a6de"
             gap_px: 10, bar_height_px: 30
         }
         .Paper => ThemePalette {
             name: "paper", bg: "#f4f2ee", surface: "#ffffff", border: "#d6d1c7"
-            text: "#1b1d21", muted: "#686c75", accent: "#b91c1c", green: "#15803d", amber: "#b45309"
+            text: "#1b1d21", muted: "#686c75", accent: "#b91c1c", green: "#15803d", amber: "#945217", blue: "#245c99", violet: "#713b99"
             gap_px: 10, bar_height_px: 30
         }
         .Nord => ThemePalette {
             name: "nord", bg: "#13171e", surface: "#1b212b", border: "#2e3848"
-            text: "#e2e8f0", muted: "#8899ad", accent: "#e06c75", green: "#a3be8c", amber: "#ebcb8b"
+            text: "#e2e8f0", muted: "#8899ad", accent: "#88c0d0", green: "#a3be8c", amber: "#ebcb8b", blue: "#81a1c1", violet: "#b48ead"
+            gap_px: 10, bar_height_px: 30
+        }
+        .GithubDark => ThemePalette {
+            name: "github-dark", bg: "#0d1117", surface: "#161b22", border: "#30363d", text: "#e6edf3", muted: "#8b949e", accent: "#58a6ff", green: "#3fb950", amber: "#d29922", blue: "#58a6ff", violet: "#bc8cff"
+            gap_px: 10, bar_height_px: 30
+        }
+        .Catppuccin => ThemePalette {
+            name: "catppuccin", bg: "#1e1e2e", surface: "#181825", border: "#45475a", text: "#cdd6f4", muted: "#a6adc8", accent: "#cba6f7", green: "#a6e3a1", amber: "#f9e2af", blue: "#89b4fa", violet: "#b4befe"
+            gap_px: 10, bar_height_px: 30
+        }
+        .TokyoNight => ThemePalette {
+            name: "tokyo-night", bg: "#1a1b26", surface: "#24283b", border: "#414868", text: "#c0caf5", muted: "#a9b1d6", accent: "#7aa2f7", green: "#9ece6a", amber: "#e0af68", blue: "#7dcfff", violet: "#bb9af7"
             gap_px: 10, bar_height_px: 30
         }
     }
@@ -74,7 +88,10 @@ pub fn next_desktop_theme(t: DesktopTheme) -> DesktopTheme {
         .Obsidian => .Dusk
         .Dusk => .Paper
         .Paper => .Nord
-        .Nord => .Obsidian
+        .Nord => .GithubDark
+        .GithubDark => .Catppuccin
+        .Catppuccin => .TokyoNight
+        .TokyoNight => .Obsidian
     }
 }
 
@@ -100,7 +117,7 @@ pub fn generate_sway_config(t: DesktopTheme, term_cmd: str) -> str {
     out.push_str("gaps inner ${p.gap_px}\n")
     out.push_str("gaps outer 4\n")
     out.push_str("smart_gaps on\n")
-    out.push_str("output * bg /usr/share/hemos/wallpaper.png fill\n\n")
+    out.push_str("exec hemos-wallpaper\n\n")
     out.push_str("# Client colors (${p.name})\n")
     out.push_str("client.focused          ${p.accent} ${p.surface} ${p.text} ${p.accent} ${p.accent}\n")
     out.push_str("client.focused_inactive ${p.border} ${p.surface} ${p.muted} ${p.border} ${p.border}\n")
@@ -112,12 +129,15 @@ pub fn generate_sway_config(t: DesktopTheme, term_cmd: str) -> str {
     out.push_str("bindsym $$mod+space exec hemos-launcher\n")
     out.push_str("bindsym $$mod+a exec hemos-hub\n")
     out.push_str("bindsym $$mod+b exec hemos run --cap wayland --cap gpu --cap net --cap audio -- chromium\n")
+    out.push_str("bindsym $$mod+e exec hemos-app files\n")
     out.push_str("bindsym $$mod+t exec hemos theme next\n")
     out.push_str("bindsym $$mod+Shift+r reload\n")
     out.push_str("bindsym $$mod+Shift+e exit\n\n")
     out.push_str("# Floating centered Pure-Blood launcher & AI hub\n")
-    out.push_str("for_window [title=\"hemos-launcher\"] floating enable, resize set 640 420, move position center\n")
-    out.push_str("for_window [title=\"hemos-hub\"] floating enable, resize set 820 520, move position center\n\n")
+    out.push_str("for_window [title=\"^hemOS Launcher$$\"] floating enable, move position center\n")
+    out.push_str("for_window [title=\"^hemOS Hub$$\"] floating enable, move position center\n")
+    out.push_str("for_window [title=\"^hemOS Calculator$$\"] floating enable, move position center\n\n")
+    out.push_str("for_window [title=\"^hemOS Welcome$$\"] floating enable, move position center\n\n")
     out.push_str("# Media & brightness keys (PipeWire + brightnessctl)\n")
     out.push_str("bindsym XF86AudioRaiseVolume exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+\n")
     out.push_str("bindsym XF86AudioLowerVolume exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-\n")
@@ -145,21 +165,7 @@ pub fn generate_sway_config(t: DesktopTheme, term_cmd: str) -> str {
     out.push_str("bindsym $$mod+Shift+3 move container to workspace number 3:web\n")
     out.push_str("bindsym $$mod+Shift+4 move container to workspace number 4:sys\n")
     out.push_str("bindsym $$mod+Shift+5 move container to workspace number 5:zen\n\n")
-    out.push_str("# Pure-Blood status bar (0 Electron, 0 GTK, i3bar JSON protocol)\n")
-    out.push_str("bar {\n")
-    out.push_str("    position top\n")
-    out.push_str("    height ${p.bar_height_px}\n")
-    out.push_str("    font pango:JetBrains Mono 9.5\n")
-    out.push_str("    status_command hemos bar\n")
-    out.push_str("    colors {\n")
-    out.push_str("        background ${p.surface}\n")
-    out.push_str("        statusline ${p.text}\n")
-    out.push_str("        separator  ${p.border}\n")
-    out.push_str("        focused_workspace  ${p.accent} ${p.surface} ${p.text}\n")
-    out.push_str("        active_workspace   ${p.border} ${p.surface} ${p.text}\n")
-    out.push_str("        inactive_workspace ${p.surface} ${p.surface} ${p.muted}\n")
-    out.push_str("    }\n")
-    out.push_str("}\n")
+    out.push_str("exec hemos-bar\nexec hemos-app welcome\n")
     out.to_str() ?? ""
 }
 
@@ -197,19 +203,21 @@ pub fn generate_hyprland_config(t: DesktopTheme, term_cmd: str) -> str {
     out.push_str("    misc = { disable_hyprland_logo = true, force_default_wallpaper = 0 },\n")
     out.push_str("})\n\n")
     out.push_str("hl.on(\"hyprland.start\", function()\n")
-    out.push_str("    hl.exec_cmd(\"swaybg -c ${p.bg} -i /usr/share/hemos/wallpaper.png -m fill\")\n")
-    out.push_str("    hl.exec_cmd(\"hemos-bar\")\n")
+    out.push_str("    hl.exec_cmd(\"hemos-wallpaper\")\n")
+    out.push_str("    hl.exec_cmd(\"hemos-bar\")\n    hl.exec_cmd(\"hemos-app welcome\")\n")
     out.push_str("end)\n\n")
     out.push_str("-- Pure-Blood GPU window rules (hemos-bar anchors itself via zwlr_layer_shell_v1)\n")
     out.push_str("hl.window_rule({ name = \"hemos-launcher\", match = { title = \"^hemOS Launcher$$\" }, float = true, center = true })\n")
-    out.push_str("hl.window_rule({ name = \"hemos-hub\", match = { title = \"^hemOS Hub$$\" }, float = true, center = true })\n\n")
+    out.push_str("hl.window_rule({ name = \"hemos-hub\", match = { title = \"^hemOS Hub$$\" }, float = true, center = true })\n")
+    out.push_str("hl.window_rule({ name = \"hemos-calculator\", match = { title = \"^hemOS Calculator$$\" }, float = true, center = true })\n\n")
+    out.push_str("hl.window_rule({ name = \"hemos-welcome\", match = { title = \"^hemOS Welcome$$\" }, float = true, center = true })\n\n")
     out.push_str("-- Keyboard-first bindings\n")
     out.push_str("hl.bind(\"SUPER + Return\", hl.dsp.exec_cmd(term))\n")
     out.push_str("hl.bind(\"SUPER + Q\", hl.dsp.window.close())\n")
     out.push_str("hl.bind(\"SUPER + Space\", hl.dsp.exec_cmd(\"hemos-launcher\"))\n")
     out.push_str("hl.bind(\"SUPER + A\", hl.dsp.exec_cmd(\"hemos-hub\"))\n")
     out.push_str("hl.bind(\"SUPER + B\", hl.dsp.exec_cmd(\"chromium\"))\n")
-    out.push_str("hl.bind(\"SUPER + E\", hl.dsp.exec_cmd(\"thunar\"))\n")
+    out.push_str("hl.bind(\"SUPER + E\", hl.dsp.exec_cmd(\"hemos-app files\"))\n")
     out.push_str("hl.bind(\"SUPER + T\", hl.dsp.exec_cmd(\"hemos theme next\"))\n")
     out.push_str("hl.bind(\"SUPER + H\", hl.dsp.focus({ direction = \"left\" }))\n")
     out.push_str("hl.bind(\"SUPER + L\", hl.dsp.focus({ direction = \"right\" }))\n")
@@ -230,14 +238,18 @@ pub fn generate_foot_config(t: DesktopTheme) -> str {
     let out = std.bytes.Bytes.with_capacity(512)
     out.push_str("# hemOS v$VERSION — foot terminal config (theme: ${p.name})\n")
     out.push_str("[main]\n")
-    out.push_str("font=JetBrains Mono:size=12\n")
-    out.push_str("pad=12x10\n\n")
+    out.push_str("font=JetBrainsMono Nerd Font Mono:size=12\n")
+    out.push_str("pad=12x10\n")
+    out.push_str("selection-target=both\n\n")
     out.push_str("[colors-dark]\n")
     out.push_str("background=${strip_hash(p.bg)}\n")
     out.push_str("foreground=${strip_hash(p.text)}\n")
     out.push_str("regular1=${strip_hash(p.accent)}\n")
     out.push_str("regular2=${strip_hash(p.green)}\n")
     out.push_str("regular3=${strip_hash(p.amber)}\n")
+    out.push_str("regular4=${strip_hash(p.blue)}\n")
+    out.push_str("regular5=${strip_hash(p.violet)}\n")
+    out.push_str("regular6=${strip_hash(p.blue)}\n")
     out.push_str("regular7=${strip_hash(p.text)}\n")
     out.to_str() ?? ""
 }
@@ -247,16 +259,22 @@ pub fn generate_ghostty_config(t: DesktopTheme) -> str {
     let p = theme_palette(t)
     let out = std.bytes.Bytes.with_capacity(512)
     out.push_str("# hemOS v$VERSION — ghostty terminal config (theme: ${p.name})\n")
-    out.push_str("font-family = JetBrains Mono\n")
+    out.push_str("font-family = JetBrainsMono Nerd Font Mono\n")
     out.push_str("font-size = 12\n")
     out.push_str("window-decoration = false\n")
     out.push_str("window-padding-x = 12\n")
     out.push_str("window-padding-y = 10\n")
     out.push_str("confirm-close-surface = false\n")
+    out.push_str("copy-on-select = both\n")
     out.push_str("background = ${strip_hash(p.bg)}\n")
     out.push_str("foreground = ${strip_hash(p.text)}\n")
     out.push_str("cursor-color = ${strip_hash(p.accent)}\n")
     out.push_str("selection-background = ${strip_hash(p.border)}\n")
+    out.push_str("palette = 1=${p.accent}\n")
+    out.push_str("palette = 2=${p.green}\n")
+    out.push_str("palette = 3=${p.amber}\n")
+    out.push_str("palette = 4=${p.blue}\n")
+    out.push_str("palette = 5=${p.violet}\n")
     out.to_str() ?? ""
 }
 
@@ -284,6 +302,8 @@ pub fn generate_nvim_theme(t: DesktopTheme) -> str {
     let out = std.bytes.Bytes.with_capacity(768)
     out.push_str("-- hemOS v$VERSION — minimal Neovim palette (theme: ${p.name})\n")
     out.push_str("vim.o.termguicolors = true\n")
+    let background = if t == .Paper { "light" } else { "dark" }
+    out.push_str("vim.o.background = '$background'\n")
     out.push_str("local hi = vim.api.nvim_set_hl\n")
     out.push_str("hi(0, 'Normal',      { fg = '${p.text}', bg = '${p.bg}' })\n")
     out.push_str("hi(0, 'NormalFloat', { fg = '${p.text}', bg = '${p.surface}' })\n")
@@ -294,6 +314,18 @@ pub fn generate_nvim_theme(t: DesktopTheme) -> str {
     out.push_str("hi(0, 'Number',      { fg = '${p.amber}' })\n")
     out.push_str("hi(0, 'StatusLine',  { fg = '${p.text}', bg = '${p.surface}' })\n")
     out.push_str("hi(0, 'Visual',      { bg = '${p.border}' })\n")
+    for group in ["Function", "@function", "@function.call", "Identifier"] {
+        out.push_str("hi(0, '$group', { fg = '${p.blue}' })\n")
+    }
+    for group in ["Type", "@type", "Constant", "@constant", "PreProc"] {
+        out.push_str("hi(0, '$group', { fg = '${p.violet}' })\n")
+    }
+    for group in ["Statement", "@keyword", "@keyword.function", "@keyword.return"] {
+        out.push_str("hi(0, '$group', { fg = '${p.accent}', bold = true })\n")
+    }
+    out.push_str("hi(0, 'CursorLine', { bg = '${p.surface}' })\n")
+    out.push_str("hi(0, 'DiagnosticWarn', { fg = '${p.amber}' })\n")
+    out.push_str("hi(0, 'DiagnosticInfo', { fg = '${p.blue}' })\n")
     out.to_str() ?? ""
 }
 

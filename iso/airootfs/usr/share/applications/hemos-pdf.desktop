@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=PDF Viewer
+Exec=hemos-app pdf %f
+Icon=hemos-pdf
+Categories=Office;Viewer;
+MimeType=application/pdf;

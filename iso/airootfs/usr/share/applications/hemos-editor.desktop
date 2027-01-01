@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Text Editor
+Exec=hemos-app text %f
+Icon=hemos-editor
+Categories=Utility;TextEditor;
+MimeType=text/plain;

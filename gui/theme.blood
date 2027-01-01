@@ -1,0 +1,15 @@
+namespace hemos_gui
+
+priv fn native_palette(name: str) -> hemos.ThemePalette {
+    hemos.theme_palette((try hemos.parse_desktop_theme(name)).ok() ?? .Obsidian)
+}
+
+priv fn theme_color(hex: str) -> ui.Color {
+    let value = std.num.parse_u64_radix(hex[1..hex.len()], 16u8) ?? 0
+    ui.Color.from_rgb(value.to_u32(), 1.0)
+}
+
+priv fn read_native_palette() -> hemos.ThemePalette needs { std.sys.Env, std.sys.Fs } {
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    native_palette(read_txt(std.path.join(home, ".config/hemos/theme")).trim())
+}

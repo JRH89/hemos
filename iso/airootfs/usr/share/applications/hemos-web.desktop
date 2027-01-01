@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=hemOS Browser Dispatcher
+Exec=hemos-browser %U
+Terminal=false
+NoDisplay=true
+MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;

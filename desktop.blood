@@ -7,6 +7,9 @@ pub enum DesktopTheme {
     Dusk
     Paper
     Nord
+    GithubDark
+    Catppuccin
+    TokyoNight
 }
 
 /// Screen-space rectangle computed by the master-stack tiling compositor.
@@ -44,6 +47,9 @@ pub fn desktop_theme_name(t: DesktopTheme) -> str {
         .Dusk => "dusk"
         .Paper => "paper"
         .Nord => "nord"
+        .GithubDark => "github-dark"
+        .Catppuccin => "catppuccin"
+        .TokyoNight => "tokyo-night"
     }
 }
 
@@ -53,7 +59,10 @@ pub fn parse_desktop_theme(s: str) -> DesktopTheme fails { KernelError } {
     if low == "dusk" || low == "crimson" { return .Dusk }
     if low == "paper" || low == "light" { return .Paper }
     if low == "nord" || low == "slate" { return .Nord }
-    fail KernelError { code: "EINVAL", message: "unknown desktop theme '$s' (use obsidian|dusk|paper|nord)" }
+    if low == "github-dark" { return .GithubDark }
+    if low == "catppuccin" { return .Catppuccin }
+    if low == "tokyo-night" { return .TokyoNight }
+    fail KernelError { code: "EINVAL", message: "unknown desktop theme '$s'" }
 }
 
 priv fn init_open_app(mut k: Kernel, mut d: Desktop, app: str, title: str) {
@@ -200,7 +209,7 @@ pub fn tile_workspace(d: Desktop, screen_w: u64, screen_h: u64) -> Vec<Rect> {
     out
 }
 
-/// Emits a true Arch + Hyprland dwindle zero-chrome hemOS Desktop (floating Waybar islands, no titlebars, no X buttons).
+/// Renders the historical desktop simulation as HTML for the experimental Blood kernel.
 pub fn render_desktop_html(k: Kernel, d: Desktop) -> str {
     let ms = mem_stats(k)
     let th = desktop_theme_name(d.theme)
@@ -211,6 +220,9 @@ pub fn render_desktop_html(k: Kernel, d: Desktop) -> str {
     out.push_str(":root{--wall:radial-gradient(ellipse 80% 60% at 20% 15%,rgba(217,72,95,.16),transparent 60%),radial-gradient(ellipse 65% 55% at 85% 85%,rgba(90,24,42,.22),transparent 65%),#06070a;--glass:rgba(12,13,18,.84);--glass-dim:rgba(12,13,18,.74);--pill:rgba(15,17,23,.78);--border:rgba(255,255,255,.08);--text:#e6e8ec;--muted:#6e7688;--accent:#d9485f;--accent2:#ff758f;--green:#4ade80;--amber:#fbbf24;--cyan:#38bdf8;--mono:'JetBrains Mono','Fira Code',ui-monospace,monospace}")
     out.push_str("[data-theme=dusk]{--wall:radial-gradient(ellipse 85% 65% at 75% 20%,rgba(225,29,72,.20),transparent 60%),radial-gradient(ellipse 60% 60% at 15% 80%,rgba(120,20,45,.22),transparent 65%),#0a0608;--glass:rgba(18,11,14,.85);--glass-dim:rgba(18,11,14,.74);--pill:rgba(22,13,17,.80);--accent:#e11d48;--accent2:#fb7185}")
     out.push_str("[data-theme=paper]{--wall:radial-gradient(ellipse 80% 60% at 20% 15%,rgba(185,28,28,.08),transparent 60%),#e9e5dc;--glass:rgba(255,255,255,.88);--glass-dim:rgba(250,248,244,.80);--pill:rgba(255,255,255,.84);--border:rgba(20,20,24,.12);--text:#191b20;--muted:#686c75;--accent:#b91c1c;--accent2:#dc2626;--green:#15803d;--amber:#b45309;--cyan:#0369a1}")
+    out.push_str("[data-theme=github-dark]{--wall:#0d1117;--glass:#161b22;--glass-dim:#161b22;--pill:#21262d;--accent:#58a6ff;--accent2:#bc8cff;--green:#3fb950;--amber:#d29922}")
+    out.push_str("[data-theme=catppuccin]{--wall:#1e1e2e;--glass:#181825;--glass-dim:#181825;--pill:#313244;--accent:#cba6f7;--accent2:#89b4fa;--green:#a6e3a1;--amber:#f9e2af}")
+    out.push_str("[data-theme=tokyo-night]{--wall:#1a1b26;--glass:#24283b;--glass-dim:#24283b;--pill:#292e42;--accent:#7aa2f7;--accent2:#bb9af7;--green:#9ece6a;--amber:#e0af68}")
     out.push_str("[data-theme=nord]{--wall:radial-gradient(ellipse 80% 60% at 25% 20%,rgba(136,192,208,.14),transparent 60%),radial-gradient(ellipse 70% 55% at 80% 80%,rgba(224,108,117,.12),transparent 65%),#0f131a;--glass:rgba(22,28,38,.86);--glass-dim:rgba(22,28,38,.76);--pill:rgba(24,30,41,.82);--accent:#e06c75;--accent2:#88c0d0;--green:#a3be8c;--amber:#ebcb8b}")
     out.push_str("*{box-sizing:border-box;margin:0;padding:0}html,body{height:100%;overflow:hidden;background:var(--wall);color:var(--text);font-family:var(--mono);font-size:12.5px;-webkit-font-smoothing:antialiased}")
     out.push_str(".waybar{position:fixed;top:8px;left:10px;right:10px;height:28px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;pointer-events:none;z-index:20}")
@@ -244,7 +256,7 @@ pub fn render_desktop_html(k: Kernel, d: Desktop) -> str {
     out.push_str("<input id=\"palIn\" placeholder=\"hemos launch · apps, nvim, btop, agy, claude, theme...\">")
     out.push_str("<div id=\"palList\"></div></div></div>")
     out.push_str("<script>")
-    out.push_str("const themes=['obsidian','dusk','paper','nord'];let tIdx=Math.max(0,themes.indexOf('$th'));")
+    out.push_str("const themes=['obsidian','dusk','paper','nord','github-dark','catppuccin','tokyo-night'];let tIdx=Math.max(0,themes.indexOf('$th'));")
     out.push_str("let ws=1,zen=false,nextPid=8,nextWin=5,nextCap=10,ticks=18,palIdx=0;")
     out.push_str("let dirs=['/','/sys','/etc','/home','/tmp','/usr','/usr/bin'];")
     out.push_str("let pkgs=['blood','hemos','ghostty','sway','hyprland','neovim','btop','bwrap','git','ripgrep','fd','agy','claude','codex'];")
@@ -284,7 +296,7 @@ pub fn render_desktop_html(k: Kernel, d: Desktop) -> str {
     out.push_str("if(c==='ps')return 'PID  WS  NAME\\n1    -   init\\n2    -   vfsd\\n3    -   console-srv\\n'+wins.map(x=>x.pid+'    '+x.ws+'   '+x.app).join('\\n');")
     out.push_str("if(c==='mem'){const u=usedPages();return 'RAM: '+u*4+'/1024 KiB ('+u+'/256 frames)';}")
     out.push_str("if(c==='caps')return capsList.filter(x=>!x.rev).map(x=>'#'+x.id+' pid '+x.pid+' '+x.cap+' '+x.scope).join('\\n');")
-    out.push_str("if(c==='theme'){if(!t[1])return themes[tIdx];if(t[1]==='next'){cycleTheme();return 'theme -> '+themes[tIdx];}const i=themes.indexOf(t[1]);if(i<0)return 'use obsidian|dusk|paper|nord';tIdx=i;applyTheme();return 'theme -> '+themes[tIdx];}")
+    out.push_str("if(c==='theme'){if(!t[1])return themes[tIdx];if(t[1]==='next'){cycleTheme();return 'theme -> '+themes[tIdx];}const i=themes.indexOf(t[1]);if(i<0)return 'unknown theme';tIdx=i;applyTheme();return 'theme -> '+themes[tIdx];}")
     out.push_str("if(c==='selftest')return '[1/5] ✓ 0 ambient caps\\n[2/5] ✓ EPERM enforced\\n[3/5] ✓ cascade revoke\\n[4/5] ✓ typed IPC\\n[5/5] ✓ 0 leaked frames\\nALL 5 KERNEL SUBSYSTEM CHECKS PASSED.';")
     out.push_str("if(c==='clear'){w.out='';return null;}return 'hemos: command not found: '+c+' (try help)';}")
     out.push_str("function runCmd(w,raw){const line=raw.trim();if(!line)return;w.hist.push(line);w.hIdx=w.hist.length;const cwd=w.cwd||'/home';let redir=null,cmdPart=line;const gt=line.indexOf('>');if(gt>0){cmdPart=line.slice(0,gt).trim();redir=normPath(cwd,line.slice(gt+1).trim());}let acc='';for(const seg of cmdPart.split('|')){acc=execSingle(w,seg,acc);if(acc===null){render();focusInput();return;}}if(redir){vfs[redir]=acc;acc='wrote '+redir;}w.out+=cwd+' $ '+line+'\\n'+(acc?acc+'\\n':'');render();focusInput();}")
@@ -305,7 +317,7 @@ pub fn render_desktop_html(k: Kernel, d: Desktop) -> str {
     out.push_str("else{const pct=Math.max(5,Math.round(u/256*100));inner='<div class=\"pane-in\"><div class=\"btop-box\"><div class=\"btop-h\">cpu · x86_64-blood · load 0.42</div><div class=\"meter\"><i style=\"width:24%\"></i></div><div style=\"color:var(--muted);font-size:11px\">0 ambient root · Hyprland dwindle · MCP 8/8</div></div><div class=\"btop-box\"><div class=\"btop-h\">mem · '+u*4+' / 1024 KiB ('+pct+'%)</div><div class=\"meter\"><i style=\"width:'+pct+'%\"></i></div></div><div class=\"btop-box\"><div class=\"btop-h\">tasks ('+(3+wins.length)+')</div><div>'+wins.map(x=>'pid '+x.pid+' · ws'+x.ws+' · '+x.app+(x.focused?' *':'')).join('<br>')+'</div></div></div>';}")
     out.push_str("return '<div class=\"pane'+(w.focused?' focused':'')+'\" style=\"'+style+'\" onclick=\"focusWin('+w.id+')\">'+inner+'</div>';}).join('');}")
     out.push_str("function setWs(n){ws=n;zen=false;const c=wsWins();if(c.length&&!c.some(w=>w.focused))c[0].focused=true;render();focusInput();}")
-    out.push_str("const palItems=[{n:'ghostty · terminal (Alt+Enter)',fn:()=>openPane('terminal')},{n:'nvim · /home/main.blood',fn:()=>openPane('nvim',{file:'/home/main.blood'})},{n:'agy / claude · AI Agent Hub (Alt+A)',fn:()=>openPane('ai')},{n:'btop++ · system monitor',fn:()=>openPane('btop')},{n:'killactive · close focused pane (Alt+Q)',fn:closeFocused},{n:'fullscreen · toggle zen (Alt+F)',fn:()=>{zen=!zen;render();}},{n:'theme · cycle obsidian/dusk/paper/nord (Alt+T)',fn:cycleTheme}];")
+    out.push_str("const palItems=[{n:'ghostty · terminal (Alt+Enter)',fn:()=>openPane('terminal')},{n:'nvim · /home/main.blood',fn:()=>openPane('nvim',{file:'/home/main.blood'})},{n:'agy / claude · AI Agent Hub (Alt+A)',fn:()=>openPane('ai')},{n:'btop++ · system monitor',fn:()=>openPane('btop')},{n:'killactive · close focused pane (Alt+Q)',fn:closeFocused},{n:'fullscreen · toggle zen (Alt+F)',fn:()=>{zen=!zen;render();}},{n:'theme · cycle palettes (Alt+T)',fn:cycleTheme}];")
     out.push_str("let palFilt=palItems;function renderPal(q=''){palFilt=palItems.filter(x=>x.n.toLowerCase().includes(q.toLowerCase()));palIdx=Math.min(palIdx,Math.max(0,palFilt.length-1));document.getElementById('palList').innerHTML=palFilt.map((x,i)=>'<div class=\"w-row'+(i===palIdx?' sel':'')+'\" onclick=\"palRun('+i+')\"><span>'+x.n+'</span><span style=\"color:var(--muted)\">↵</span></div>').join('');}")
     out.push_str("function palRun(i){if(palFilt[i])palFilt[i].fn();closePal();}function closePal(){document.getElementById('palBg').classList.remove('open');focusInput();}")
     out.push_str("function openPal(){const b=document.getElementById('palBg');b.classList.add('open');const i=document.getElementById('palIn');i.value='';palIdx=0;renderPal();i.focus();}")

@@ -25,7 +25,7 @@ priv fn set_raw_tty(enable: bool) needs { std.sys.Process } {
 priv fn collect_launch_items() -> Vec<LaunchItem> needs { std.sys.Env, std.sys.Fs } {
     let items: Vec<LaunchItem> = [
         LaunchItem { label: "AI Agent Hub (hemos hub)", detail: "MCP 8/8 · agy · codex · claude", exec_cmd: "hemos hub", kind: "AI" }
-        LaunchItem { label: "Theme: Next Palette", detail: "obsidian -> dusk -> paper -> nord", exec_cmd: "hemos theme next", kind: "OS" }
+        LaunchItem { label: "Theme: Next Palette", detail: "Cycle desktop palettes", exec_cmd: "hemos theme next", kind: "OS" }
         LaunchItem { label: "Sandboxed Chromium", detail: "bwrap: wayland + gpu + net + audio", exec_cmd: "hemos run --cap wayland --cap gpu --cap net --cap audio -- chromium", kind: "CAP" }
         LaunchItem { label: "hemOS Microkernel Shell", detail: "capability-isolated pure-Blood kernel", exec_cmd: "hemos shell", kind: "OS" }
     ]

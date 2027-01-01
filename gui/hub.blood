@@ -7,6 +7,9 @@ priv enum HubMsg {
     ExportMcp
     OpenLauncher
     OpenTerminal
+    ChooseWallpaper
+    OpenSetup
+    ResetWallpaper
     Quit
 }
 
@@ -21,20 +24,13 @@ priv struct HubState {
     notice: str
 }
 
-priv fn bin_ok(name: str) -> bool needs { std.sys.Process } {
-    let cmd = std.sys.command("which")
-    cmd.args.push(name.clone())
-    let res: Option<std.sys.Output> = try std.sys.Process.run(cmd)
-    res.is_some()
-}
-
-priv fn refresh_hub(mut s: HubState) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+priv fn refresh_hub(mut s: HubState) needs { std.sys.Env, std.sys.Fs } {
     let mem = read_txt("/proc/meminfo")
     let up = read_txt("/proc/uptime")
     let bat0 = read_txt("/sys/class/power_supply/BAT0/capacity")
     let bat = if bat0.is_empty() { read_txt("/sys/class/power_supply/BAT1/capacity") } else { bat0 }
     let m = hemos.parse_host_metrics(mem, up, bat)
-    s.mem_used = "${m.mem_used_mb} / ${m.mem_total_mb} MiB (${m.mem_pct}%)"
+    s.mem_used = "${m.mem_pct}% · ${m.mem_used_mb} MiB"
     let load_raw = read_txt("/proc/loadavg").trim()
     let ltoks = load_raw.split(" ")
     s.load = if ltoks.len() > 0 && !ltoks[0].is_empty() { ltoks[0].clone() } else { "0.00" }
@@ -48,29 +44,31 @@ priv fn refresh_hub(mut s: HubState) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
     let ag_list: Vec<str> = ["agy", "codex", "claude", "ollama", "blood"]
     let found_ag: Vec<str> = []
     for a in ag_list {
-        if bin_ok(a) { found_ag.push("✓ $a") }
+        if binary_exists(a) { found_ag.push(a.clone()) }
     }
     s.agents_line = if found_ag.is_empty() { "(none detected)" } else { std.text.join(found_ag, "   ") }
 
     let mcp_list: Vec<str> = ["hemos", "lancet", "vein", "serum", "ekg", "aorta", "coagulate", "plasma"]
     let found_mcp: Vec<str> = []
     for mc in mcp_list {
-        if bin_ok(mc) { found_mcp.push("✓ $mc") }
+        if binary_exists(mc) { found_mcp.push(mc.clone()) }
     }
-    s.mcp_line = "${found_mcp.len()}/8 online · ${std.text.join(found_mcp, "  ")}"
+    s.mcp_line = "${found_mcp.len()}/${mcp_list.len()} installed"
+    if !found_mcp.is_empty() { s.mcp_line.push(" · ${std.text.join(found_mcp, "  ")}") }
 }
 
 priv fn draw_hub(s: HubState, mut v: ui.View<HubMsg>) {
-    let bg = ui.Color.srgb(17, 19, 27, 1.0)
-    let card_bg = ui.Color.srgb(24, 27, 39, 1.0)
-    let btn_bg = ui.Color.srgb(32, 36, 52, 1.0)
-    let btn_hover = ui.Color.srgb(44, 49, 70, 1.0)
-    let border = ui.Color.srgb(45, 50, 70, 1.0)
-    let accent = ui.Color.srgb(217, 72, 95, 1.0)
-    let green = ui.Color.srgb(74, 222, 128, 1.0)
-    let cyan = ui.Color.srgb(56, 189, 248, 1.0)
-    let text_main = ui.Color.srgb(234, 237, 247, 1.0)
-    let text_muted = ui.Color.srgb(130, 138, 162, 1.0)
+    let palette = native_palette(s.theme)
+    let bg = theme_color(palette.bg)
+    let card_bg = theme_color(palette.surface)
+    let btn_bg = theme_color(palette.border)
+    let btn_hover = theme_color(palette.surface)
+    let border = theme_color(palette.border)
+    let accent = theme_color(palette.accent)
+    let green = theme_color(palette.green)
+    let cyan = theme_color(palette.blue)
+    let text_main = theme_color(palette.text)
+    let text_muted = theme_color(palette.muted)
 
     let root_st = v.style(ui.Style {
         bg: .Some(bg)
@@ -156,19 +154,23 @@ priv fn draw_hub(s: HubState, mut v: ui.View<HubMsg>) {
 
         // Unified Theme Switcher
         v.col("th_card", ui.Box { style: card_st, w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
-            v.text("tk", "UNIFIED OS THEME (Hyprland + Sway + Ghostty + Foot + Neovim + tmux)", k_st)
-            v.row("th_row", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
-                let names: Vec<str> = ["obsidian", "dusk", "paper", "nord"]
-                let i: u64 = 0
-                while i < names.len() {
-                    let st = if names[i] == s.theme { btn_active_st } else { btn_st }
-                    v.row("th_$i", ui.Box { style: st, w: .Hug, h: .Hug }) { mut v =>
-                        v.on_click(.SetTheme { idx: i })
-                        v.text("thl_$i", names[i], st)
+            v.text("tk", "DESKTOP AND DEVELOPER THEME", k_st)
+            let names: Vec<str> = ["Obsidian", "Dusk", "Paper", "Nord", "GitHub Dark", "Catppuccin Mocha", "Tokyo Night"]
+            let keys = hub_theme_keys()
+            for row in 0..2 {
+                v.row("theme-row-$row", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    for i in row * 4..std.num.min(row * 4 + 4, keys.len()) {
+                        let style = if keys[i] == s.theme { btn_active_st } else { btn_st }
+                        v.button_styled("theme-$i", names[i], style, .SetTheme { idx: i })
                     }
-                    i += 1
                 }
             }
+            v.row("wallpaper", ui.Box { gap: 8.0 }) { mut v =>
+                v.button_styled("choose-wallpaper", "Choose wallpaper", btn_st, .ChooseWallpaper)
+                v.button_styled("reset-wallpaper", "Reset wallpaper", btn_st, .ResetWallpaper)
+                v.button_styled("setup", "Setup", btn_st, .OpenSetup)
+            }
+
         }
 
         // AI & MCP Hub
@@ -216,25 +218,38 @@ pub fn run_hub_gui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.
         { mut s, move msg, mut cmds =>
             match move msg {
                 .Quit => cmds.quit()
-                .Refresh => { refresh_hub(mut s); s.notice = "✓ Refreshed host telemetry" }
+                .Refresh => { refresh_hub(mut s); s.notice = "Refreshed host telemetry" }
                 .OpenLauncher => spawn_detached("hemos-launcher")
-                .OpenTerminal => spawn_detached("ghostty --config-file=~/.config/hemos/ghostty.conf")
+                .ChooseWallpaper => spawn_detached("hemos-app wallpapers")
+                .OpenSetup => spawn_detached("hemos-app setup")
+                .ResetWallpaper => {
+                    let path = wallpaper_path()
+                    let removed = remove_wallpaper(path) && (s.theme != "obsidian" || remove_wallpaper(legacy_wallpaper_path()))
+                    s.notice = if !removed { "Could not reset wallpaper" }
+                        else if apply_wallpaper() { "Default wallpaper restored" }
+                        else { "Default wallpaper restored for the next login" }
+                }
+                .OpenTerminal => spawn_detached("hemos-terminal")
                 .SetTheme { idx } => {
-                    let names: Vec<str> = ["obsidian", "dusk", "paper", "nord"]
+                    let names = hub_theme_keys()
                     if idx < names.len() {
                         let name = names[idx]
                         let _ = run_sh_out("hemos theme $name")
                         refresh_hub(mut s)
-                        s.notice = "✓ Applied '$name' across Hyprland, Sway, Ghostty, Neovim & tmux"
+                        s.notice = "Applied '$name' to hemOS and saved the developer tool theme"
                     }
                 }
                 .ExportMcp => {
                     let home = std.sys.Env.var("HOME") ?? "/tmp"
                     let p = std.path.join(home, ".config/hemos/mcp.json")
                     let _ = run_sh_out("hemos ai mcp-config > '$p'")
-                    s.notice = "✓ Exported MCP hub config -> $p"
+                    s.notice = "Exported MCP hub config -> $p"
                 }
             }
         }
     )
+}
+
+priv fn hub_theme_keys() -> Vec<str> {
+    ["obsidian", "dusk", "paper", "nord", "github-dark", "catppuccin", "tokyo-night"]
 }

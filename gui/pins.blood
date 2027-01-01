@@ -1,0 +1,264 @@
+namespace hemos_gui
+
+priv struct AppPin {
+    name: str
+    group: str = ""
+}
+
+priv fn pin_workspace() -> u64 needs { std.sys.Env, std.sys.Fs } {
+    let path = std.sys.Env.var("HEMOS_WORKSPACE_STATE") ?? ""
+    let number = if path.is_empty() { 1 } else { std.num.parse_u64(read_txt(path).trim()) ?? 1 }
+    if number >= 1 && number <= 5 { number } else { 1 }
+}
+
+priv fn pin_file(workspace: u64) -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    if workspace == 0 { "$home/.config/hemos/bar-pins" } else { "$home/.config/hemos/desktop-pins-$workspace" }
+}
+
+priv fn parse_pins(text: str) -> Vec<AppPin> {
+    let pins: Vec<AppPin> = []
+    for line in text.lines() {
+        let parts = line.split("\t")
+        if parts.len() == 2 && !parts[0].is_empty() && pins.len() < 32 {
+            pins.push(AppPin { name: parts[0].clone(), group: parts[1].clone() })
+        }
+    }
+    pins
+}
+
+priv fn pin_launch(apps: Vec<AppTile>, name: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    for app in apps {
+        if app.name == name {
+            launch_app(app.exec_cmd, app.terminal)
+            return
+        }
+    }
+}
+
+@derive(Eq)
+priv enum PinsMsg {
+    Add { name: str }
+    Select { index: u64 }
+    Shift { earlier: bool }
+    Group { value: str }
+    ApplyGroup
+    Remove
+    Launch { name: str }
+    Manage
+    Quit
+}
+
+priv struct PinsState {
+    workspace: u64
+    path: str
+    apps: Vec<AppTile>
+    pins: Vec<AppPin>
+    selected: u64 = 0
+    group: str = ""
+    notice: str = ""
+    pending: Option<PinsMsg> = .None
+    icons: Map<str, ui.ImageId> = Map.new()
+    palette: hemos.ThemePalette
+}
+
+priv fn draw_pin_manager(s: PinsState, mut v: ui.View<PinsMsg>) {
+    let surface = desk_surface(mut v, s.palette)
+    let button = desk_button(mut v, s.palette)
+    let title = v.style(ui.Style { color: .Some(theme_color(s.palette.text)), font: ui.Font { size_pt: 22.0 } })
+    let label = v.style(ui.Style { color: .Some(theme_color(s.palette.muted)), font: ui.Font { size_pt: 13.0 } })
+    let selected = v.style(ui.Style {
+        bg: .Some(theme_color(s.palette.border))
+        color: .Some(theme_color(s.palette.text))
+        radius: 6.0
+        pad: ui.Insets { left: 12.0, top: 8.0, right: 12.0, bottom: 8.0, specified: true }
+    })
+    v.col("pins", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: surface }) { mut v =>
+        v.text("heading", if s.workspace == 0 { "Menu bar pins" } else { "Desktop shortcuts · Space ${s.workspace}" }, title)
+        v.row("columns", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+            v.scroll("installed", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("apps", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    v.text("label", "Available apps", label)
+                    for i in 0..s.apps.len() {
+                        let name = s.apps[i].name.clone()
+                        v.button_box("app-$i", "+ $name", .Fill, .Hug, button, .Add { name: name.clone() })
+                    }
+                }
+            }
+            v.scroll("pinned", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("shortcuts", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    v.text("label", "Pinned apps", label)
+                    if s.pins.is_empty() { v.text("empty", "Choose an app to pin.", label) }
+                    for i in 0..s.pins.len() {
+                        let pin = s.pins[i]
+                        let group = if pin.group.is_empty() { "" } else { "${pin.group} / " }
+                        let row = if i == s.selected { selected } else { button }
+                        v.button_box("pin-$i", "$group${pin.name}", .Fill, .Hug, row, .Select { index: i })
+                    }
+                }
+            }
+        }
+        if !s.pins.is_empty() {
+            v.row("actions", ui.Box { gap: 6.0 }) { mut v =>
+                v.button_styled("earlier", "Move earlier", button, .Shift { earlier: true })
+                v.button_styled("later", "Move later", button, .Shift { earlier: false })
+                v.button_styled("remove", "Remove", button, .Remove)
+            }
+            if s.workspace != 0 {
+                v.row("group", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    v.field("value", "Group name", s.group, ui.FieldSpec {}, { move value => .Group { value: move value } })
+                    v.button_styled("apply", "Set group", button, .ApplyGroup)
+                }
+            }
+        }
+        if !s.notice.is_empty() { v.text("notice", s.notice, button) }
+    }
+    v.key(.Escape, ui.Mods {}, .Quit)
+}
+
+priv fn save_pins(mut s: PinsState) needs { std.sys.Fs } {
+    let text = ""
+    for pin in s.pins { text.push("${pin.name}\t${pin.group}\n") }
+    let directory = std.path.parent(s.path) ?? "/"
+    let _ = (try std.sys.Fs.make_dir_all(directory)).ok()
+    let bytes = std.bytes.of_str(text)
+    if !(try std.sys.Fs.write_atomic(s.path, bytes.view_of())).is_ok() {
+        s.pins = parse_pins(read_txt(s.path))
+        s.selected = 0
+        s.group = ""
+        s.notice = "Could not save shortcuts."
+    }
+}
+
+priv fn run_pin_manager(bar: bool) -> u8 needs { std.sys.Env, std.sys.Fs, ui.WindowHost } {
+    let workspace = if bar { 0 } else { pin_workspace() }
+    let path = pin_file(workspace)
+    let pins = parse_pins(read_txt(path))
+    let group = if pins.is_empty() { "" } else { pins[0].group.clone() }
+    let state = PinsState { workspace, path, apps: load_apps(), pins, group, palette: read_native_palette() }
+    ui.app.run("hemOS Shortcuts", 680.0, 530.0, move state, draw_pin_manager,
+        { mut s, move msg, mut cmds =>
+            s.notice = ""
+            match move msg {
+                .Add { name } => {
+                    if name.contains("\t") || name.contains("\n") { return }
+                    for i in 0..s.pins.len() {
+                        if s.pins[i].name == name { s.selected = i; s.group = s.pins[i].group.clone(); return }
+                    }
+                    if s.pins.len() >= (if bar { 4 } else { 32 }) { s.notice = "Remove a shortcut before adding another."; return }
+                    s.pins.push(AppPin { name })
+                    s.selected = s.pins.len() - 1
+                    s.group = ""
+                    save_pins(mut s)
+                }
+                .Select { index } => { s.selected = index; s.group = s.pins[index].group.clone() }
+                .Group { value } => s.group = move value
+                .ApplyGroup => {
+                    if s.group.contains("\t") || s.group.contains("\n") || s.group.len() > 48 { s.notice = "Use a group name of up to 48 bytes."; return }
+                    s.pins[s.selected].group = s.group.trim()
+                    save_pins(mut s)
+                }
+                .Remove => {
+                    let kept: Vec<AppPin> = []
+                    for i in 0..s.pins.len() { if i != s.selected { kept.push(s.pins[i].clone()) } }
+                    s.pins = move kept
+                    s.selected = 0
+                    s.group = if s.pins.is_empty() { "" } else { s.pins[0].group.clone() }
+                    save_pins(mut s)
+                }
+                .Shift { earlier } => {
+                    let i = s.selected
+                    if (earlier && i == 0) || (!earlier && i + 1 >= s.pins.len()) { return }
+                    let other = if earlier { i - 1 } else { i + 1 }
+                    let pin = s.pins[i].clone()
+                    s.pins[i] = s.pins[other].clone()
+                    s.pins[other] = move pin
+                    s.selected = other
+                    save_pins(mut s)
+                }
+                .Quit => cmds.quit()
+                _ => ()
+            }
+        })
+}
+
+priv fn draw_desktop_pins(s: PinsState, mut v: ui.View<PinsMsg>) {
+    let button = desk_button(mut v, s.palette)
+    v.col("desktop", ui.Box { w: .Fill, h: .Fill, gap: 7.0 }) { mut v =>
+        v.on_right_click(.Manage)
+        let groups: Vec<str> = []
+        for pin in s.pins { if !groups.contains(pin.group) { groups.push(pin.group.clone()) } }
+        if !groups.is_empty() {
+            v.scroll("scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("groups", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    for j in 0..groups.len() {
+                        let group = groups[j].clone()
+                        if !group.is_empty() { v.text("group-$j", group, button) }
+                        let columns: Vec<ui.GridTrack> = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
+                        v.grid("grid-$j", ui.Box { w: .Fill, gap: 6.0 }, columns.view_of()) { mut v =>
+                            for i in 0..s.pins.len() {
+                                let pin = s.pins[i]
+                                if pin.group == group {
+                                    v.row("pin-$i", ui.Box { w: .Fill, style: button }) { mut v =>
+                                        v.on_click(.Launch { name: pin.name.clone() })
+                                        v.on_right_click(.Manage)
+                                        if s.icons.lookup(std.text.ascii_lower_str(pin.name)) is .Some(icon) {
+                                            v.image("icon", ui.Size { w: 27.0, h: 27.0 }, icon)
+                                        }
+                                        v.text("app", truncate_label(pin.name, 12), button)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn run_desktop_pins() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.WaylandHost } {
+    let workspace = pin_workspace()
+    let path = pin_file(workspace)
+    let raw = read_txt(path)
+    let state = PinsState { workspace, path, apps: [], pins: parse_pins(raw), palette: read_native_palette() }
+    let win = ui.Window.open_layer(420.0, 365.0, "hemOS Desktop Shortcuts", .Dark, .FloatingPanel {}, ui.WaylandOptions {
+        layer: .Some(.Background), top: .Some(20), left: .Some(20), keyboard: .None
+    })
+    if !win.is_open() { return 2u8 }
+    defer win.close()
+    state.icons = load_app_icons(mut win, "27")
+    let scene = ui.Scene.open<PinsMsg>(1024, 420.0, 365.0)
+    let text = ui.OutlineText {}
+    let events = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    while !scene.quit {
+        let frame = scene.step_host_with(state, mut win, draw_desktop_pins)
+        if !(frame is ui.engine.FrameKind.Idle) || win.has_pending_submit() { let _ = win.present(mut scene, frame, false) }
+        let alive = win.poll_inputs_with(200, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_desktop_pins,
+            { mut s, move msg, move cmds => s.pending = .Some(move msg); move cmds })
+        if !alive { break }
+        match std.mem.take(mut state.pending) {
+            .Some(.Launch { name }) => pin_launch(load_apps(), name)
+            .Some(.Manage) => spawn_detached("hemos-app desktop-pins")
+            _ => ()
+        }
+        let workspace = pin_workspace()
+        let incoming = read_txt(pin_file(workspace))
+        if incoming != raw || workspace != state.workspace {
+            state.workspace = workspace
+            state.pins = parse_pins(incoming)
+            raw = move incoming
+            scene.invalidate()
+        }
+    }
+    0u8
+}
+
+test "Pin rows keep order and group names" {
+    let pins = parse_pins("Terminal\tDevelopment\nFiles\t\ninvalid\n")
+    assert(pins.len() == 2)
+    assert(pins[0].name == "Terminal")
+    assert(pins[0].group == "Development")
+    assert(pins[1].name == "Files")
+    assert(pins[1].group.is_empty())
+}

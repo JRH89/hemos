@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+fail() { printf 'hemOS Setup: %s\n' "$*" >&2; exit 1; }
+valid_name() { [[ $1 =~ ^[a-zA-Z_][a-zA-Z_0-9]*$ ]]; }
+admin() {
+    if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+        export SUDO_ASKPASS=/usr/local/bin/hemos-askpass
+        exec /usr/bin/sudo -A "$@"
+    fi
+    exec /usr/bin/sudo "$@"
+}
+
+valid_package() { [[ $1 =~ ^[a-z0-9][a-z0-9@._+-]*$ ]]; }
+
+case "${1:-}" in
+    search)
+        [[ $# == 2 && -n $2 ]] || fail "Enter a package name"
+        LC_ALL=C pacman -Sl | awk -v "query=${2//\\/}" '
+            ($1 == "core" || $1 == "extra") && index($2, query) && !seen[$2]++ {
+                printf "%s\t%s\n", $2, ($4 == "[installed]" || $4 == "[installed:" ? "Installed" : $1)
+                if (++count == 8) exit
+            }
+        ' || :
+        ;;
+    install|remove)
+        [[ $# == 2 ]] && valid_package "$2" || fail "Enter a single package name"
+        if [[ $1 == install ]]; then admin /usr/bin/pacman -Syu --needed -- "$2"; fi
+        admin /usr/bin/pacman -R -- "$2"
+        ;;
+    update) admin /usr/bin/pacman -Syu ;;
+    install-selected)
+        shift
+        (( $# )) || fail "Select at least one package"
+        for package in "$@"; do valid_package "$package" || fail "Invalid package name"; done
+        admin /usr/bin/pacman -Syu --needed -- "$@"
+        ;;
+    shortcuts)
+        directory="$HOME/.config/hemos"
+        if [[ $# == 1 ]]; then
+            cat "$directory/shortcuts" 2>/dev/null || printf '%s\n' standard
+            exit 0
+        fi
+        [[ $# == 2 && ( $2 == standard || $2 == letters ) ]] || fail "Choose standard or letters"
+        mkdir -p -- "$directory"
+        temporary=$(mktemp "$directory/.shortcuts.XXXXXX")
+        trap 'rm -f -- "$temporary"' EXIT
+        printf '%s\n' "$2" > "$temporary"
+        mv -fT -- "$temporary" "$directory/shortcuts"
+        ;;
+    ssh-generate)
+        mkdir -p "$HOME/.ssh"
+        key="$HOME/.ssh/id_ed25519"
+        [[ ! -e $key && ! -e $key.pub ]] || fail "An Ed25519 key already exists"
+        exec ssh-keygen -t ed25519 -f "$key"
+        ;;
+    ssh-copy) exec wl-copy < "$HOME/.ssh/id_ed25519.pub" ;;
+    ssh-add) exec ssh-add "$HOME/.ssh/id_ed25519" ;;
+    ssh-test) exec ssh -T git@github.com ;;
+    env-list|env-save|env-delete|env-run)
+        action=$1
+        shift
+        [[ $# -ge 1 ]] || fail "Choose a variable scope"
+        if [[ $1 == user ]]; then
+            directory="${XDG_CONFIG_HOME:-$HOME/.config}/hemos/environment"
+        else
+            [[ -d $1 && $1 == /* ]] || fail "Enter an absolute project directory"
+            directory="$1/.hemos/environment"
+        fi
+        shift
+        case "$action" in
+            env-list)
+                for file in "$directory"/*; do
+                    [[ -f $file && ! -L $file ]] && valid_name "${file##*/}" && printf '%s\n' "${file##*/}"
+                done
+                exit 0
+                ;;
+            env-save)
+                [[ $# == 2 ]] && valid_name "$1" || fail "Enter a variable name and value"
+                mkdir -p -- "$directory"
+                temporary=$(mktemp "$directory/.variable.XXXXXX")
+                trap 'rm -f -- "$temporary"' EXIT
+                printf '%s' "$2" > "$temporary"
+                mv -fT -- "$temporary" "$directory/$1"
+                ;;
+            env-delete)
+                [[ $# == 1 ]] && valid_name "$1" || fail "Enter a variable name"
+                rm -f -- "$directory/$1"
+                ;;
+            env-run)
+                [[ $# -gt 0 ]] || fail "Provide a command"
+                entries=()
+                for file in "$directory"/*; do
+                    name=${file##*/}
+                    if [[ -f $file && ! -L $file ]] && valid_name "$name"; then
+                        value=$(cat -- "$file"; printf .)
+                        entries+=("$name=${value%.}")
+                    fi
+                done
+                exec /usr/bin/env -- "${entries[@]}" "$@"
+                ;;
+        esac
+        ;;
+    secret-save|secret-delete|secret-run)
+        action=$1
+        shift
+        [[ $# -ge 2 ]] && valid_name "$2" || fail "Enter a scope and variable name"
+        scope=$1 name=$2
+        shift 2
+        if [[ $scope != user ]]; then
+            scope=$(realpath -e -- "$scope") || fail "Project directory does not exist"
+            [[ -d $scope ]] || fail "Enter a project directory"
+        fi
+        attributes=(application hemOS scope "$scope" variable "$name")
+        case "$action" in
+            secret-save)
+                [[ -t 0 ]] || fail "Open a terminal to enter the secret"
+                printf 'Enter value for %s: ' "$name"
+                IFS= read -rs value
+                printf '\n'
+                [[ -n $value ]] || fail "Secret is empty"
+                printf '%s' "$value" | secret-tool store --label="hemOS: $name ($scope)" "${attributes[@]}"
+                ;;
+            secret-delete) exec secret-tool clear "${attributes[@]}" ;;
+            secret-run)
+                [[ $# -gt 0 ]] || fail "Provide a command"
+                value=$(secret-tool lookup "${attributes[@]}") || fail "Secret unavailable"
+                [[ -n $value ]] || fail "Secret unavailable"
+                export "$name=$value"
+                if [[ $name != value ]]; then unset value; fi
+                exec -- "$@"
+                ;;
+        esac
+        ;;
+    *) fail "Unknown action" ;;
+esac

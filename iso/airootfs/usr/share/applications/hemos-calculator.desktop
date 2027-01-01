@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Exec=hemos-app calculator
+Icon=hemos-calculator
+Categories=Utility;Calculator;

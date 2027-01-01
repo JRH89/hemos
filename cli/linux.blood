@@ -35,17 +35,14 @@ priv fn read_clock() -> str needs { std.sys.Process } {
 }
 
 priv fn bin_exists(name: str) -> bool needs { std.sys.Process } {
-    let cmd = std.sys.command("which")
+    let cmd = std.sys.command("sh")
+    cmd.args.push("-c")
+    cmd.args.push("command -v \"$$1\"")
+    cmd.args.push("sh")
     cmd.args.push(name.clone())
     let res: Option<std.sys.Output> = try std.sys.Process.run(cmd)
-    res.is_some()
-}
-
-priv fn detect_terminal() -> str needs { std.sys.Process } {
-    if bin_exists("ghostty") { return "ghostty --config-file=~/.config/hemos/ghostty.conf" }
-    if bin_exists("foot") { return "foot -c ~/.config/hemos/foot.ini" }
-    if bin_exists("alacritty") { return "alacritty" }
-    "foot"
+    if res is .Some(o) { return !o.stdout.trim().is_empty() }
+    false
 }
 
 priv fn read_live_metrics() -> hemos.HostMetrics needs { std.sys.Fs } {
@@ -72,7 +69,7 @@ pub fn cmd_status(json_mode: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sy
     let hrs = m.uptime_mins / 60
     let mins = m.uptime_mins % 60
     write_stdout("hemOS v${hemos.VERSION} — Linux Host Status\n")
-    write_stdout("  Theme:   $th_name (obsidian | dusk | paper | nord)\n")
+    write_stdout("  Theme:   $th_name (obsidian | dusk | paper | nord | github-dark | catppuccin | tokyo-night)\n")
     write_stdout("  Memory:  ${m.mem_used_mb} / ${m.mem_total_mb} MiB (${m.mem_pct}%)\n")
     write_stdout("  Load:    $load1\n")
     write_stdout("  Uptime:  ${hrs}h ${mins}m\n")
@@ -179,35 +176,24 @@ pub fn cmd_apps(query: str, do_launch: bool) -> u8 needs { std.sys.Env, std.sys.
     0
 }
 
-pub fn write_session_configs(th: hemos.DesktopTheme) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+pub fn write_session_configs(th: hemos.DesktopTheme) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let dir = config_dir()
     std.sys.Fs.make_dir_all(dir) catch {
         std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to create '$dir'"); return 1 }
     }
     let name = hemos.desktop_theme_name(th)
-    let term = detect_terminal()
-    let sway_cfg = hemos.generate_sway_config(th, term)
-    let hypr_cfg = hemos.generate_hyprland_config(th, term)
     let foot_cfg = hemos.generate_foot_config(th)
     let ghostty_cfg = hemos.generate_ghostty_config(th)
     let tmux_cfg = hemos.generate_tmux_config(th)
     let nvim_cfg = hemos.generate_nvim_theme(th)
 
     let p_theme = std.path.join(dir, "theme")
-    let p_sway = std.path.join(dir, "sway.conf")
-    let p_hypr = std.path.join(dir, "hyprland.lua")
     let p_foot = std.path.join(dir, "foot.ini")
     let p_ghostty = std.path.join(dir, "ghostty.conf")
     let p_tmux = std.path.join(dir, "tmux.conf")
     let p_nvim = std.path.join(dir, "nvim-theme.lua")
     std.sys.write_text(p_theme, "$name\n") catch {
         std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_theme'"); return 1 }
-    }
-    std.sys.write_text(p_sway, sway_cfg) catch {
-        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_sway'"); return 1 }
-    }
-    std.sys.write_text(p_hypr, hypr_cfg) catch {
-        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_hypr'"); return 1 }
     }
     std.sys.write_text(p_foot, foot_cfg) catch {
         std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_foot'"); return 1 }
@@ -222,23 +208,8 @@ pub fn write_session_configs(th: hemos.DesktopTheme) -> u8 needs { std.sys.Env, 
         std.sys.IoError { .. } => { std.sys.Stdio.eprintln("hemos: failed to write '$p_nvim'"); return 1 }
     }
 
-    // Reload Hyprland or Sway live if running
-    if std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE").is_some() && bin_exists("hyprctl") {
-        let hc = std.sys.command("hyprctl")
-        hc.args.push("reload")
-        let h_res: Option<std.sys.Output> = try std.sys.Process.run(hc)
-        if h_res.is_none() { std.sys.Stdio.eprintln("hemos: note: hyprctl reload skipped") }
-    }
-    if std.sys.Env.var("SWAYSOCK").is_some() && bin_exists("swaymsg") {
-        let rc = std.sys.command("swaymsg")
-        rc.args.push("reload")
-        let r_res: Option<std.sys.Output> = try std.sys.Process.run(rc)
-        if r_res.is_none() { std.sys.Stdio.eprintln("hemos: note: swaymsg reload skipped") }
-    }
-
-    write_stdout("✓ hemOS theme set to '$name' (Hyprland dwindle + Sway + Ghostty + Neovim + tmux)\n")
-    write_stdout("  hyprland: $p_hypr\n")
-    write_stdout("  sway:     $p_sway\n")
+    write_stdout("✓ hemOS theme set to '$name'\n")
+    write_stdout("  foot:     $p_foot\n")
     write_stdout("  ghostty:  $p_ghostty\n")
     write_stdout("  tmux:     $p_tmux\n")
     write_stdout("  neovim:   $p_nvim\n")
@@ -276,7 +247,7 @@ pub fn cmd_ai(sub: str) -> u8 needs { std.sys.Process, std.sys.Stdio } {
 pub fn cmd_theme(arg: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     if arg.is_empty() {
         let cur = current_theme()
-        write_stdout("current theme: ${hemos.desktop_theme_name(cur)} (available: obsidian, dusk, paper, nord)\n")
+        write_stdout("current theme: ${hemos.desktop_theme_name(cur)} (available: obsidian, dusk, paper, nord, github-dark, catppuccin, tokyo-night)\n")
         return 0
     }
     let next_th = if arg == "next" {
@@ -289,7 +260,13 @@ pub fn cmd_theme(arg: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proces
             }
         }
     }
-    write_session_configs(next_th)
+    let status = write_session_configs(next_th)
+    if status == 0 && std.sys.Env.var("HEMOS_WORKSPACE_STATE").is_some() {
+        let command = std.sys.command("hemos-wallpaper")
+        let result: Option<std.sys.Output> = try std.sys.Process.run(command)
+        if result.is_none() { std.sys.Stdio.eprintln("hemos theme: wallpaper will refresh at next login") }
+    }
+    status
 }
 
 pub fn cmd_run(args: [str]) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
@@ -350,7 +327,7 @@ pub fn cmd_run(args: [str]) -> u8 needs { std.sys.Env, std.sys.Process, std.sys.
 
 pub fn cmd_doctor() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     write_stdout("hemOS v${hemos.VERSION} — Linux Desktop Readiness Doctor\n\n")
-    let checks: Vec<str> = ["blood", "Hyprland", "sway", "ghostty", "foot", "nvim", "bwrap", "qemu-system-x86_64", "mkarchiso"]
+    let checks: Vec<str> = ["blood", "hemos-compositor", "ghostty", "foot", "nvim", "bwrap", "qemu-system-x86_64", "mkarchiso"]
     for bin in checks {
         if bin_exists(bin) {
             write_stdout("  ✓ $bin: installed\n")
@@ -363,7 +340,7 @@ pub fn cmd_doctor() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.
     } else {
         write_stdout("  - /dev/kvm: unavailable\n")
     }
-    let cfg = std.path.join(config_dir(), "sway.conf")
+    let cfg = std.path.join(config_dir(), "foot.ini")
     if std.sys.Fs.exists(cfg) ?? false {
         write_stdout("  ✓ session config: $cfg\n")
     } else {

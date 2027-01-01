@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+config_dir="$HOME/.config/hemos"
+defaults_file="$config_dir/dev-defaults"
+profiles_dir="$config_dir/profiles"
+export PATH="$HOME/.blood/bin:$PATH"
+
+fail() { printf 'hemOS Setup: %s\n' "$*" >&2; exit 1; }
+
+editor_valid() { [[ $1 == nano || $1 == nvim ]]; }
+terminal_valid() { [[ $1 == foot || $1 == ghostty ]]; }
+shell_valid() { [[ $1 == bash || $1 == zsh || $1 == fish ]]; }
+browser_valid() { [[ $1 == chromium || $1 == firefox ]]; }
+agent_valid() { [[ $1 == none || $1 == codex || $1 == claude || $1 == gemini || $1 == opencode ]]; }
+profile_valid() { [[ $1 =~ ^[A-Za-z0-9_-]{1,32}$ ]]; }
+installed() { [[ -x /usr/bin/$1 ]]; }
+
+read_defaults() {
+    local path=$1
+    local -a values=()
+    if [[ -f $path ]]; then mapfile -t values < "$path"; fi
+    local fallbacks=(nano foot bash chromium none)
+    local validators=(editor_valid terminal_valid shell_valid browser_valid agent_valid)
+    local i
+    for i in "${!validators[@]}"; do
+        if ! "${validators[i]}" "${values[i]:-}"; then values[i]=${fallbacks[i]}; fi
+    done
+    printf '%s\n' "${values[@]:0:5}"
+}
+
+save_defaults() {
+    local path=$1 tmp
+    shift
+    mkdir -p -- "${path%/*}"
+    tmp=$(mktemp "${path%/*}/.dev-defaults.XXXXXXXX")
+    printf '%s\n' "$@" > "$tmp"
+    mv -fT -- "$tmp" "$path"
+}
+
+show_choices() {
+    local tool
+    for tool in nano nvim foot ghostty bash zsh fish chromium firefox codex claude gemini opencode; do
+        if command -v "$tool" >/dev/null; then printf '%s\n' "$tool"; fi
+    done
+}
+
+agent_login() {
+    agent_valid "$1" && [[ $1 != none ]] || fail "Select an installed agent"
+    command -v "$1" >/dev/null || fail "$1 is not installed"
+    case "$1" in
+        codex) exec codex login ;;
+        claude) exec claude auth login ;;
+        gemini) exec gemini ;;
+        opencode) exec opencode auth login ;;
+    esac
+}
+
+download() {
+    curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 \
+        --proto '=https' --proto-redir '=https' "$1" -o "$2"
+}
+
+verify() {
+    printf '%s  %s\n' "$1" "$2" | sha256sum --check --status ||
+        fail "Checksum verification failed for ${2##*/}"
+}
+
+install_blood_tools() {
+    local tmp=$1
+    if ! command -v blood >/dev/null; then
+        local version=0.0.27 archive=blood-0.0.27-linux-x86_64.tar.gz
+        local release="https://github.com/anomalyco/blood/releases/download/v$version"
+        local checksum=cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a
+        printf 'Installing Blood %s…\n' "$version"
+        download "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh" "$tmp/install-blood"
+        verify 29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251 "$tmp/install-blood"
+        download "$release/$archive" "$tmp/$archive"
+        verify "$checksum" "$tmp/$archive"
+        printf '%s  %s\n' "$checksum" "$archive" > "$tmp/SHA256SUMS.txt"
+        /bin/sh "$tmp/install-blood" --version "$version" --root "$HOME/.blood" \
+            --archive "$tmp/$archive" --checksums "$tmp/SHA256SUMS.txt"
+    fi
+    blood --version
+
+    if ! command -v bloodbank >/dev/null; then
+        local version=1.0.1 archive=bloodbank-linux-x86_64.tar.gz
+        printf 'Installing Bloodbank %s…\n' "$version"
+        download "https://github.com/JRH89/bloodbank/releases/download/v$version/$archive" "$tmp/$archive"
+        verify 3d6446220a983d1dbd8fe05e618dd344ddb827607edb46907020a3aeb74b2a2a "$tmp/$archive"
+        tar -xOzf "$tmp/$archive" bloodbank > "$tmp/bloodbank"
+        chmod 755 "$tmp/bloodbank"
+        "$tmp/bloodbank" --version
+        # Publish from the same filesystem and preserve a concurrent installation.
+        ln "$tmp/bloodbank" "$HOME/.blood/bin/bloodbank" ||
+            [[ -x $HOME/.blood/bin/bloodbank ]] || fail "Could not install Bloodbank"
+    fi
+    bloodbank --version
+}
+
+case "${1:-}" in
+    defaults) read_defaults "$defaults_file"; exit ;;
+    choices) show_choices; exit ;;
+    profiles)
+        for file in "$profiles_dir"/*.conf; do
+            if [[ -f $file ]]; then name=${file##*/}; printf '%s\n' "${name%.conf}"; fi
+        done
+        exit
+        ;;
+    profile)
+        [[ $# == 2 ]] && profile_valid "$2" && [[ -f $profiles_dir/$2.conf ]] || fail "Profile not found"
+        read_defaults "$profiles_dir/$2.conf"
+        exit
+        ;;
+    agent)
+        mapfile -t defaults < <(read_defaults "$defaults_file")
+        agent=${defaults[4]}
+        [[ $agent != none ]] && command -v "$agent" >/dev/null || fail "Choose an installed default agent in Setup"
+        exec "$agent"
+        ;;
+    sign-in)
+        [[ $# == 2 ]] || fail "Choose a provider CLI"
+        agent_login "$2"
+        ;;
+    github-login|backup|restore)
+        exec /usr/local/bin/hemos-profile-backup "$@"
+        ;;
+esac
+
+[[ ${1:-} == configure && $# == 8 ]] ||
+    fail "Usage: hemos-dev-setup configure EDITOR TERMINAL SHELL BROWSER AGENT yes|no PROFILE"
+(( EUID != 0 )) || fail "Run Setup as your desktop user"
+editor=$2 terminal=$3 shell=$4 browser=$5 agent=$6 blood_tools=$7 profile=$8
+editor_valid "$editor" && terminal_valid "$terminal" && shell_valid "$shell" &&
+    browser_valid "$browser" && agent_valid "$agent" || fail "Unsupported default"
+[[ -z $profile ]] || profile_valid "$profile" || fail "Use 1–32 letters, digits, underscores, or hyphens in profile names"
+[[ $blood_tools == yes || $blood_tools == no ]] || fail "Choose yes or no for Blood tools"
+[[ $agent == none ]] || command -v "$agent" >/dev/null || fail "$agent is not installed"
+
+packages=()
+for tool in "$editor" "$terminal" "$shell" "$browser"; do
+    if ! installed "$tool"; then
+        if [[ $tool == nvim ]]; then packages+=(neovim); else packages+=("$tool"); fi
+    fi
+done
+if [[ $blood_tools == yes ]]; then
+    for tool in clang lld curl git; do
+        if ! installed "$tool"; then packages+=("$tool"); fi
+    done
+fi
+if (( ${#packages[@]} )); then
+    sudo pacman -Syu --needed -- "${packages[@]}"
+fi
+for tool in "$editor" "$terminal" "$shell" "$browser"; do
+    installed "$tool" || fail "Required executable /usr/bin/$tool is missing"
+done
+if [[ $blood_tools == yes ]]; then
+    for tool in clang lld curl git; do
+        installed "$tool" || fail "Required build tool /usr/bin/$tool is missing"
+    done
+    mkdir -p "$HOME/.blood/bin"
+    blood_tmp=$(mktemp -d "$HOME/.blood/bin/.hemos-install.XXXXXXXX")
+    trap 'rm -rf -- "$blood_tmp"' EXIT
+    install_blood_tools "$blood_tmp"
+fi
+
+xdg-mime default hemos-web.desktop x-scheme-handler/http x-scheme-handler/https text/html
+if [[ -n $profile && $profile != hemos-current ]]; then
+    save_defaults "$profiles_dir/$profile.conf" "$editor" "$terminal" "$shell" "$browser" "$agent"
+fi
+save_defaults "$defaults_file" "$editor" "$terminal" "$shell" "$browser" "$agent"
+printf 'Saved defaults. Open a new terminal or browser window to use them.\n'

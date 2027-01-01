@@ -17,7 +17,7 @@ priv fn help_text() -> str {
     out.push_str("  hemos apps [QUERY]         Scan & fuzzy-filter installed Linux .desktop apps\n")
     out.push_str("  hemos launch [QUERY]       Interactive raw-mode fuzzy launcher (or direct launch)\n")
     out.push_str("  hemos hub [--once]         Interactive AI & Dev Control Hub TUI\n")
-    out.push_str("  hemos theme [NAME|next]    Switch calm theme (obsidian|dusk|paper|nord) & sync configs\n")
+    out.push_str("  hemos theme [NAME|next]    Switch calm theme (obsidian|dusk|paper|nord|github-dark|catppuccin|tokyo-night) & sync configs\n")
     out.push_str("  hemos init-session         Generate zero-bloat ~/.config/hemos/ Wayland session configs\n")
     out.push_str("  hemos run [--cap C] -- CMD Run any Linux app inside a capability-scoped bwrap sandbox\n")
     out.push_str("  hemos ai [status|mcp-config] Discover AI agents & export Blood MCP hub JSON\n")

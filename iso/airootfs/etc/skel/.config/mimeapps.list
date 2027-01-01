@@ -1,0 +1,9 @@
+[Default Applications]
+inode/directory=hemos-files.desktop
+text/plain=hemos-editor.desktop
+application/pdf=hemos-pdf.desktop
+image/png=hemos-images.desktop
+image/jpeg=hemos-images.desktop
+image/bmp=hemos-images.desktop
+image/webp=hemos-images.desktop
+image/gif=hemos-images.desktop

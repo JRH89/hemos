@@ -1,0 +1,17 @@
+namespace hemos_gui
+
+priv fn load_app_icons(mut win: ui.Window, size: str) -> Map<str, ui.ImageId> needs { std.sys.Fs, ui.WindowHost } {
+    let icons: Map<str, ui.ImageId> = Map.new()
+    let names: Vec<str> = ["Files", "Text Editor", "Images", "PDF Viewer", "Calculator", "Setup", "Terminal", "Browser", "hemOS AI Hub", "Neovim", "System Monitor", "Nano", "Next Theme", "Bluetooth Manager", "Bluetooth Adapters", "Htop", "mpv Media Player"]
+    let files: Vec<str> = ["files", "editor", "images", "pdf", "calculator", "setup", "terminal", "browser", "hub", "neovim", "monitor", "nano", "theme", "bluetooth", "bluetooth-adapter", "htop", "video"]
+    if size == "18" { names.push("hemOS"); files.push("logo") }
+    for i in 0..names.len() {
+        let pixels_w = if files[i] == "logo" { "24" } else { size }
+        let path = "/usr/share/hemos/icons/${pixels_w}-${files[i]}.png"
+        if read_image(path) is .Some(pixels) {
+            let id = win.upload_image(pixels.pixels.view_of(), pixels.w.to_u64(), pixels.h.to_u64())
+            if !id.is_none() { icons.insert(std.text.ascii_lower_str(names[i]), id) }
+        }
+    }
+    icons
+}
