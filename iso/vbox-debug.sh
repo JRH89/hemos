@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Temporary: boot the released ISO in VirtualBox and dump the session errors.
 set -x
-sudo apt-get update -qq
-sudo apt-get install -y -qq "linux-headers-$(uname -r)" virtualbox virtualbox-dkms imagemagick >/tmp/apt.log 2>&1 || tail -40 /tmp/apt.log
 sudo rmmod kvm_amd kvm_intel kvm 2>/dev/null
-sudo modprobe vboxdrv; sudo modprobe vboxnetadp; sudo modprobe vboxnetflt
+curl -fsSL https://www.virtualbox.org/download/oracle_vbox_2016.asc | sudo gpg --dearmor -o /usr/share/keyrings/vbox.gpg
+echo "deb [arch=amd64 signed-by=/usr/share/keyrings/vbox.gpg] https://download.virtualbox.org/virtualbox/debian noble contrib" | sudo tee /etc/apt/sources.list.d/vbox.list
+sudo apt-get update -qq
+sudo apt-get install -y -qq "linux-headers-$(uname -r)" virtualbox-7.2 imagemagick >/tmp/apt.log 2>&1 || tail -20 /tmp/apt.log
+sudo /sbin/vboxconfig
+sudo modprobe vboxdrv || { sudo tail -40 /var/log/vbox-setup.log; exit 1; }
 VBoxManage --version
 curl -fsSL -o /tmp/h.iso https://github.com/JRH89/hemos/releases/download/v0.7.0/hemos-desktop-x86_64.iso
 v() { sudo VBoxManage "$@"; }
