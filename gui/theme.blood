@@ -13,3 +13,14 @@ priv fn read_native_palette() -> hemos.ThemePalette needs { std.sys.Env, std.sys
     let home = std.sys.Env.var("HOME") ?? "/tmp"
     native_palette(read_txt(std.path.join(home, ".config/hemos/theme")).trim())
 }
+
+/// Picks up a theme chosen elsewhere, so a window that is already open changes with the desktop.
+priv fn follow_theme<Msg>(mut palette: hemos.ThemePalette, mut scene: ui.Scene<Msg>, mut next: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if now < next { return }
+    next = now + 400_000_000
+    let fresh = read_native_palette()
+    if fresh.name == palette.name { return }
+    palette = move fresh
+    scene.invalidate()
+}

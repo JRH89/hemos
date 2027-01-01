@@ -717,6 +717,8 @@ priv fn draw_save_prompt(s: EditorState, k: Look, at: u64, mut v: ui.View<EdMsg>
     let body = ink_style(mut v, k.muted, 13.0, ui.FACE_REGULAR)
     let pad = v.style(ui.Style { pad: ui.Insets.all(22.0) })
     open_sheet(mut v, k, 420.0, 0.0) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Do { cmd: .PromptCancel })
+        v.key(.Enter, ui.Mods {}, .Do { cmd: .PromptSave })
         v.col("ask", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: pad }) { mut v =>
             v.text("title", "Save changes to ${truncate_label(name, 28)}?", title)
             v.text("body", "Your changes will be lost if you don't save them.", body)
@@ -729,8 +731,6 @@ priv fn draw_save_prompt(s: EditorState, k: Look, at: u64, mut v: ui.View<EdMsg>
             }
         }
     }
-    v.key(.Escape, ui.Mods {}, .Do { cmd: .PromptCancel })
-    v.key(.Enter, ui.Mods {}, .Do { cmd: .PromptSave })
 }
 
 /// Replaces `a..b` with `text` as one undo step and leaves the caret after it.
@@ -1317,7 +1317,7 @@ priv fn editor_on(mut s: EditorState, move msg: EdMsg, mut focus: ui.Id) needs {
     settle(mut s, follow)
 }
 
-priv fn run_editor(initial: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+priv fn run_editor(initial: str) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
     let palette = read_native_palette()
     let look = look_of(palette)
     let win = ui.Window.open(1000.0, 680.0, "hemOS Text Editor", if look.light { .Light } else { .Dark }, .Standard)
@@ -1335,8 +1335,10 @@ priv fn run_editor(initial: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
     scene.later.push(ui.engine.Later<EdMsg> { due_ns: 0, msg: .Refocus })
     let text = ui.OutlineText {}
     let events = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let theme_at: u64 = 0
     let moving = false
     while !scene.quit {
+        follow_theme(mut state.palette, mut scene, mut theme_at)
         let size = scene.vp()
         if size.w != state.view_w || size.h != state.view_h {
             state.view_w = size.w
@@ -1346,7 +1348,7 @@ priv fn run_editor(initial: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
         }
         let frame = scene.step_host_with(state, mut win, draw_editor)
         show_frame(mut win, mut scene, frame, mut moving)
-        let alive = win.poll_inputs_with(1000, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_editor,
+        let alive = win.poll_inputs_with(400, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_editor,
             { mut s, move msg, move cmds =>
                 let c = move cmds
                 if msg is .Refocus { if s.focus != ui.NO_KEY { c.focus(s.focus) }; s.focus = ui.NO_KEY }

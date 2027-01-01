@@ -37,7 +37,7 @@
     </nav>
     <div class="copy">
       <h1>Your desktop, at your fingertips.</h1>
-      <p>hemOS is an Arch Linux desktop with its own Wayland compositor and native apps written in Blood. Try a small version right here: click the desktop and press a key.</p>
+      <p>hemOS is an Arch Linux desktop with its own Wayland compositor and native apps written in Blood. Try a small version right here. Crop a picture, write some code, or press a key.</p>
       <div class="acts" id="acts" aria-label="Desktop controls"></div>
       <div class="cta"><a class="go" href="#get">Get hemOS</a><button id="max" type="button">Fill the screen</button></div>
     </div>
@@ -45,7 +45,7 @@
     <div class="bar" aria-label="hemOS bar">
       <div><button id="logo" type="button" aria-label="Open launcher"><svg width="14" height="20" aria-hidden="true"><use href="#drop"/></svg></button><span id="spaces"></span></div>
       <time id="clock"></time>
-      <div><span id="hint">Click the desktop to use your keyboard</span><button id="tname" type="button" aria-label="Next theme"></button></div>
+      <div><span id="hint">Click the desktop to use your keyboard</span><span id="tray" aria-hidden="true"></span><button id="tname" type="button" aria-label="Next theme"></button></div>
     </div>
   </section>
 
@@ -57,22 +57,26 @@
     </section>
 
     <section class="wrap real" id="tour">
-      <div class="head"><h2>The real thing, running in KVM</h2>
-        <p>The desktop above is a browser recreation. These captures come from the 0.7.0 live ISO.</p></div>
+      <div class="head"><h2>Now the real thing</h2>
+        <p>The desktop above is a browser recreation. These are the actual apps, running on the actual hemOS desktop.</p></div>
       <div class="pair">
-        <figure><a href="assets/tour/hub.webp"><img src="assets/tour/hub.webp" width="1920" height="1080" loading="lazy" alt="hemOS Hub with system stats, theme choices and developer tools"></a>
-          <figcaption><h3>Hub runs the place</h3><p>Themes, wallpapers, system stats and coding agents, all behind <kbd>Super</kbd> <kbd>A</kbd>.</p></figcaption></figure>
-        <figure><a href="assets/tour/setup.webp"><img src="assets/tour/setup.webp" width="1920" height="1080" loading="lazy" alt="hemOS Setup with editor, terminal, shell, browser and font choices"></a>
-          <figcaption><h3>Setup knows you write code</h3><p>Choose your editor, terminal, shell and font. Manage Git, SSH keys and secrets, then save it all as a profile.</p></figcaption></figure>
+        <figure><a href="assets/tour/images.webp"><img src="assets/tour/images.webp" width="1600" height="900" loading="lazy" alt="hemOS image editor with filter previews beside a sunset over dunes"></a>
+          <figcaption><h3>Fix a photo in seconds</h3><p>Crop, rotate, draw, adjust light and color, or pick a filter from a live preview.</p></figcaption></figure>
+        <figure><a href="assets/tour/editor.webp"><img src="assets/tour/editor.webp" width="1600" height="900" loading="lazy" alt="hemOS text editor with colored code and a find and replace bar, tiled next to Files"></a>
+          <figcaption><h3>A text editor with tabs</h3><p>Code coloring, find and replace, and undo that goes all the way back.</p></figcaption></figure>
+        <figure><a href="assets/tour/files.webp"><img src="assets/tour/files.webp" width="1600" height="900" loading="lazy" alt="hemOS Files showing picture thumbnails and a right-click menu"></a>
+          <figcaption><h3>Files that show you what’s inside</h3><p>Picture thumbnails, a right-click menu, ZIP archives and a Trash you can undo.</p></figcaption></figure>
+        <figure><a href="assets/tour/hub.webp"><img src="assets/tour/hub.webp" width="1600" height="900" loading="lazy" alt="hemOS Control center with system stats and seven theme previews over a tiled desktop"></a>
+          <figcaption><h3>One place to run it all</h3><p><kbd>Super</kbd> <kbd>A</kbd> opens themes, wallpapers, system stats and coding agents. Open apps change color with the desktop.</p></figcaption></figure>
       </div>
     </section>
 
     <section class="film" id="demo-video">
       <div class="wrap">
-        <div class="head"><h2>One minute on hemOS</h2><p>A silent recording of the live ISO, with every shortcut shown on screen.</p></div>
-        <video controls playsinline preload="metadata" poster="assets/tour/theme.webp" width="1920" height="1080" aria-label="hemOS desktop recording with on-screen keyboard shortcuts"><source src="assets/hemos-demo.mp4" type="video/mp4"></video>
+        <div class="head"><h2>One minute on hemOS</h2><p>A silent recording of the real desktop and apps, with every shortcut shown on screen.</p></div>
+        <video controls playsinline preload="metadata" poster="assets/tour/film.webp" width="1600" height="900" aria-label="hemOS desktop recording with on-screen keyboard shortcuts"><source src="assets/hemos-demo.mp4" type="video/mp4"></video>
         <div id="chapters"></div>
-        <details><summary>Video description</summary><p>Welcome opens over the wallpaper. Esc reveals the desktop. Super+Space opens the app grid. Super+E opens Files, then Super+Enter tiles a terminal beside it. On workspace two, typing “calc” in the launcher finds Calculator. On workspace three, Super+A opens Hub. Super+T changes the wallpaper and palette. The first workspace still has both tiles. Setup shows the default applications and terminal fonts.</p></details>
+        <details><summary>Video description</summary><p>Welcome opens over the wallpaper, and “Try hemOS” closes it. Super+Space opens the app grid, and typing “fil” finds Files. Images shows picture thumbnails, and a right-click opens a menu for one of them. The picture opens in the image editor and moves to workspace two with Super+Shift+2. It’s cropped to a square, then shown with the Vivid, Noir and Drama filters. Super+1 returns to Files, where a code file opens in the text editor beside it. Ctrl+H opens find and replace, which jumps between matches. Super+Enter tiles a terminal. Super+A opens the Control center, and the wallpaper, bar and open apps change through Catppuccin, Nord, Paper and Dusk. Setup shows default apps and packages. The film ends on the hemOS logo and download address.</p></details>
       </div>
     </section>
 

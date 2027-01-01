@@ -135,6 +135,10 @@ install -m644 "$ISO_SRC"/airootfs/usr/share/applications/hemos-*.desktop "$STAGE
 install -Dm644 "$ISO_SRC/airootfs/etc/systemd/user/hemos-ssh-agent.service" "$STAGE_DIR/airootfs/etc/systemd/user/hemos-ssh-agent.service"
 install -dm755 "$STAGE_DIR/airootfs/usr/share/hemos/icons"
 install -m644 "$ISO_SRC/airootfs/usr/share/hemos/icons/"*.png "$STAGE_DIR/airootfs/usr/share/hemos/icons/"
+# The apps draw with the default sans-serif font, so the desktop brings its own.
+install -d "$STAGE_DIR/airootfs/usr/share/fonts/hemos"
+install -m644 "$ISO_SRC/airootfs/usr/share/fonts/hemos/"* "$STAGE_DIR/airootfs/usr/share/fonts/hemos/"
+install -Dm644 "$ISO_SRC/airootfs/etc/fonts/conf.d/50-hemos.conf" "$STAGE_DIR/airootfs/etc/fonts/conf.d/50-hemos.conf"
 install -d "$STAGE_DIR/airootfs/usr/share/hemos/starter"
 install -m644 "$ISO_SRC/airootfs/usr/share/hemos/starter/"* "$STAGE_DIR/airootfs/usr/share/hemos/starter/"
 install -m644 "$ISO_SRC/airootfs/usr/share/hemos/wallpapers/obsidian-serene.jpg" "$STAGE_DIR/airootfs/usr/share/hemos/starter/hemOS-wallpaper.jpg"

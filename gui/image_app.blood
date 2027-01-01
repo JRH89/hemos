@@ -424,6 +424,7 @@ priv fn draw_pic_prompt(s: PicState, k: Look, mut v: ui.View<PicMsg>) {
     let body = ink_style(mut v, k.muted, 13.0, ui.FACE_REGULAR)
     let pad = v.style(ui.Style { pad: ui.Insets.all(22.0) })
     open_sheet(mut v, k, 420.0, 0.0) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Do { cmd: .PromptCancel })
         v.col("ask", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: pad }) { mut v =>
             v.text("title", "Save your edits?", title)
             v.text("body", "The changes to ${truncate_label(std.path.file_name(s.file) ?? "", 30)} aren't saved yet.", body)
@@ -436,7 +437,6 @@ priv fn draw_pic_prompt(s: PicState, k: Look, mut v: ui.View<PicMsg>) {
             }
         }
     }
-    v.key(.Escape, ui.Mods {}, .Do { cmd: .PromptCancel })
 }
 
 priv fn load_picture(mut s: PicState, path: str) needs { std.sys.Fs } {
@@ -823,7 +823,7 @@ priv fn load_one_thumb(mut s: PicState, mut win: ui.Window) -> bool needs { std.
     false
 }
 
-priv fn run_pictures(path: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+priv fn run_pictures(path: str) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
     let palette = read_native_palette()
     let win = ui.Window.open(1080.0, 720.0, "hemOS Images", if look_of(palette).light { .Light } else { .Dark }, .Standard)
     if !win.is_open() { return 2u8 }
@@ -835,8 +835,10 @@ priv fn run_pictures(path: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.P
     let events = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     refresh_picture(mut state, mut win, false)
     let more = true
+    let theme_at: u64 = 0
     let moving = false
     while !scene.quit {
+        follow_theme(mut state.palette, mut scene, mut theme_at)
         let size = scene.vp()
         if size.w != state.view_w || size.h != state.view_h {
             state.view_w = size.w
@@ -847,7 +849,7 @@ priv fn run_pictures(path: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.P
         }
         let frame = scene.step_host_with(state, mut win, draw_picture_app)
         show_frame(mut win, mut scene, frame, mut moving)
-        let alive = win.poll_inputs_with(if more { 1 } else { 1000 }, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_picture_app,
+        let alive = win.poll_inputs_with(if more { 1 } else { 400 }, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_picture_app,
             { mut s, move msg, move cmds =>
                 let c = move cmds
                 if msg is .Refocus { if s.focus != ui.NO_KEY { c.focus(s.focus) }; s.focus = ui.NO_KEY }
