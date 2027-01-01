@@ -1,332 +1,1451 @@
+/// The text and code editor: tabs, line numbers, syntax colours, find and replace.
 namespace hemos_gui
 
-priv enum EditorMsg {
-    Edit { change: ui.FieldChange }
-    Path { value: str }
-    Query { value: str }
-    New
-    Open
-    Save
-    SaveAs
-    Find
-    ToggleFormatting
-    Format { prefix: str, suffix: str }
-    TextSize { larger: bool }
-    Undo
-    MoveCaret { direction: i64, extend: bool }
-    SelectAll
-    Clipboard { action: str }
-    Redo
-    Confirm
-    Cancel
+/// The code font's slot, registered when the window opens.
+priv const CODE_FACE: u8 = 16u8
+priv const TAB_COLS: u64 = 4
+
+@derive(Copy, Eq)
+priv enum EdCmd {
+    New, Open, Save, SaveAs, SaveAll, Undo, Redo, Cut, Copy, Paste, SelectAll
+    Find, Replace, FindNext, FindPrevious, ReplaceOne, ReplaceAll, MatchCase, GoTo, CloseBar, AcceptGoTo
+    Wrap, ZoomIn, ZoomOut, ZoomReset, Duplicate, DeleteLine, Comment, Indent, Outdent
+    NextTab, PreviousTab, CloseTab, Bold, Italic, Code, Link, Heading
+    PromptSave, PromptDiscard, PromptCancel
 }
 
-priv struct EditorState {
+@derive(Eq)
+priv enum EdMsg {
+    Do { cmd: EdCmd }
+    Key { key: ui.KeyIn, mods: ui.Mods }
+    Type { text: str }
+    Down { row: f32, col: f32, extend: bool, clicks: u32 }
+    DragTo { row: f32, col: f32 }
+    Release
+    Wheel { dx: f32, dy: f32 }
+    Scroll { top: f32 }
+    Tab { at: u64 }
+    Close { at: u64 }
+    Query { value: str }
+    Swap { value: str }
+    Line { value: str }
+    Pick { msg: PickMsg }
+    Refocus
+}
+
+/// One painted row: a whole line, or a piece of one when wrapping.
+@derive(Copy)
+priv struct TextRow { line: u64, start: u64, end: u64, first: bool }
+
+priv struct EditTab {
     doc: ui.doc.Document
-    selection: ui.doc.Selection = ui.doc.Selection {}
+    sel: ui.doc.Selection = ui.doc.Selection {}
     saved: str = ""
     file: str = ""
-    path: str = ""
-    query: str = ""
-    action: str = ""
-    notice: str = ""
-    formatting: bool = false
-    text_size: f32 = 16.0
+    dirty: bool = false
+    crlf: bool = false
+    lang: syntax.Lang = .Plain
+    lang_name: str = "Plain text"
+    rows: Vec<TextRow> = []
+    lexers: Vec<syntax.Lexer> = []
+    laid_rev: u64 = 0
+    laid_cols: u64 = 0
+    top: f32 = 0.0
+    left: f32 = 0.0
+    goal: u64 = 0
+}
+
+@derive(Copy, Eq)
+priv enum EdBar { None, Find, Replace, GoTo }
+
+priv struct EditorState {
     palette: hemos.ThemePalette
+    tabs: Vec<EditTab> = []
+    at: u64 = 0
+    bar: EdBar = .None
+    query: str = ""
+    swap: str = ""
+    line: str = ""
+    match_case: bool = false
+    found: Vec<u64> = []
+    wrap: bool = false
+    size: f32 = 14.0
+    /// Width of one cell at 1 pt.
+    cell: f32 = 0.6
+    view_w: f32 = 1000.0
+    view_h: f32 = 660.0
+    notice: str = ""
+    /// The tab a save-changes prompt is about; closing the window asks about each in turn.
+    asking: Option<u64> = .None
+    closing: bool = false
+    picker: Picker = Picker {}
+    queue: Vec<EdMsg> = []
+    focus: ui.Id = ui.NO_KEY
+    quit: bool = false
+    /// The left button is down on the page.
+    dragging: bool = false
 }
 
-priv fn draw_editor(s: EditorState, mut v: ui.View<EditorMsg>) {
-    let surface = desk_surface(mut v, s.palette)
-    let button = desk_button(mut v, s.palette)
-    let body = v.style(ui.Style {
-        bg: .Some(theme_color(s.palette.surface))
-        color: .Some(theme_color(s.palette.text))
-        font: ui.Font { size_pt: s.text_size, face: 4u8 }
-        pad: ui.Insets { left: 12.0, top: 10.0, right: 12.0, bottom: 10.0, specified: true }
+priv fn language_of(path: str) -> (syntax.Lang, str) {
+    let name = std.text.ascii_lower_str(std.path.file_name(path) ?? path.clone())
+    let parts = name.split(".")
+    let ext = if parts.len() > 1 { parts[parts.len() - 1].clone() } else { "" }
+    match ext {
+        "blood" => (.Blood, "Blood")
+        "rs" => (.Rust, "Rust")
+        "swift" => (.Swift, "Swift")
+        "kt" | "kts" | "java" | "scala" => (.Kotlin, "Java / Kotlin")
+        "js" | "mjs" | "cjs" | "jsx" => (.WebScript, "JavaScript")
+        "ts" | "tsx" | "mts" => (.WebScript, "TypeScript")
+        "py" => (.Python, "Python")
+        "sh" | "bash" | "zsh" | "fish" => (.Shell, "Shell")
+        "json" | "jsonc" => (.Json, "JSON")
+        "c" | "h" | "cc" | "cpp" | "hpp" | "cxx" | "m" => (.C, "C / C++")
+        "sql" => (.Sql, "SQL")
+        "toml" => (.Config, "TOML")
+        "yml" | "yaml" => (.Config, "YAML")
+        "ini" | "conf" | "cfg" | "desktop" | "service" => (.Config, "Config")
+        "diff" | "patch" => (.Diff, "Diff")
+        "go" | "cs" | "css" | "scss" | "php" | "rb" | "lua" | "zig" | "html" | "xml" | "svg" => (.Generic, "Code")
+        "md" | "markdown" => (.Plain, "Markdown")
+        _ => if name.ends_with("rc") || name == "pkgbuild" || name == ".profile" { (.Shell, "Shell") }
+            else if name == "makefile" || name == "dockerfile" { (.Generic, "Code") }
+            else { (.Plain, "Plain text") }
+    }
+}
+
+priv fn fresh_lexer(lang: syntax.Lang) -> syntax.Lexer {
+    syntax.start(match lang {
+        .Blood => "blood", .Rust => "rust", .Swift => "swift", .Kotlin => "kotlin", .WebScript => "tsx"
+        .Python => "python", .Shell => "bash", .Json => "json", .C => "cpp", .Sql => "sql", .Config => "toml", .Diff => "diff"
+        .Generic => "go", _ => ""
     })
-    v.col("editor", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: surface }) { mut v =>
-        v.row("menu", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-            v.button_styled("new", "New", button, .New)
-            v.button_styled("open", "Open", button, .Open)
-            v.button_styled("save", "Save", button, .Save)
-            v.button_styled("save-as", "Save As", button, .SaveAs)
-            v.button_styled("undo", "Undo", button, .Undo)
-            v.button_styled("redo", "Redo", button, .Redo)
-            v.button_styled("find", "Find", button, .Find)
-        }
-        v.row("format-tools", ui.Box { gap: 6.0 }) { mut v =>
-            v.button_styled("markdown", if s.formatting { "Hide Markdown tools" } else { "Markdown formatting" }, button, .ToggleFormatting)
-            v.button_styled("smaller", "Text −", button, .TextSize { larger: false })
-            v.button_styled("larger", "Text +", button, .TextSize { larger: true })
-        }
-        if s.formatting {
-            v.row("markdown-tools", ui.Box { gap: 6.0 }) { mut v =>
-                v.button_styled("bold", "Bold", button, .Format { prefix: "**", suffix: "**" })
-                v.button_styled("italic", "Italic", button, .Format { prefix: "*", suffix: "*" })
-                v.button_styled("code", "Inline code", button, .Format { prefix: "`", suffix: "`" })
-                v.button_styled("link", "Link", button, .Format { prefix: "[", suffix: "](https://)" })
-            }
-        }
-        let dirty = !std.bytes.eq(s.doc.text(), s.saved)
-        let filename = if s.file.is_empty() { "Untitled" } else { std.path.file_name(s.file) ?? s.file.clone() }
-        v.text("file-name", if dirty { "$filename • Unsaved" } else { filename }, button)
-        if !s.action.is_empty() {
-            v.row("prompt", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                if s.action == "find" {
-                    v.field("query", "Find text", s.query, ui.FieldSpec {}, { move value => .Query { value: move value } })
-                } else if s.action != "new" {
-                    v.field("path", "File path", s.path, ui.FieldSpec {}, { move value => .Path { value: move value } })
+}
+
+priv fn new_tab() -> EditTab {
+    EditTab { doc: ui.doc.Document.new("", ui.doc.HistoryLimit { edits: 2000, bytes: 16777216 }), laid_rev: std.u64.MAX }
+}
+
+/// Columns the character at `at` takes when it starts in column `col`, and its byte length.
+priv fn cell_at(text: str, at: u64, col: u64) -> (u64, u64) {
+    let b = text.byte(at)
+    if b == 9u8 { return (TAB_COLS - col % TAB_COLS, 1) }
+    if b < 128u8 { return (1, 1) }
+    let n: u64 = if b >= 240u8 { 4 } else if b >= 224u8 { 3 } else { 2 }
+    let size = std.num.min(n, text.len() - at)
+    // CJK and emoji fill two cells; combining accents and joiners fill none.
+    if size == 4 { return (2, size) }
+    if size == 2 && (b == 204u8 || (b == 205u8 && text.byte(at + 1) < 176u8)) { return (0, size) }
+    if size == 3 && b == 226u8 && text.byte(at + 1) == 128u8 && text.byte(at + 2) >= 139u8 && text.byte(at + 2) <= 141u8 { return (0, size) }
+    if size == 3 && b == 239u8 && text.byte(at + 1) == 184u8 { return (0, size) }
+    if size == 3 && ((b >= 227u8 && b <= 237u8) || (b == 239u8 && text.byte(at + 1) >= 188u8)) { return (2, size) }
+    (1, size)
+}
+
+priv fn col_of(text: str, start: u64, at: u64) -> u64 {
+    let col: u64 = 0
+    let i = start
+    while i < at && i < text.len() {
+        let (w, n) = cell_at(text, i, col)
+        col += w
+        i += n
+    }
+    col
+}
+
+/// The byte nearest column `want` in `start..end`.
+priv fn byte_at_col(text: str, start: u64, end: u64, want: f32) -> u64 {
+    let col: u64 = 0
+    let i = start
+    while i < end {
+        let (w, n) = cell_at(text, i, col)
+        if want < col.to_f32() + w.to_f32() * 0.5 { return i }
+        col += w
+        i += n
+    }
+    end
+}
+
+/// Splits the text into painted rows and keeps one lexer snapshot per line.
+priv fn lay_out(mut t: EditTab, cols: u64, query: str, match_case: bool, mut found: Vec<u64>) {
+    if t.laid_rev == t.doc.rev() && t.laid_cols == cols { return }
+    let text = t.doc.to_str()
+    if t.laid_rev != t.doc.rev() {
+        t.dirty = !std.bytes.eq(text, t.saved)
+        t.lexers.clear()
+        find_all(text, query, match_case, mut found)
+    }
+    t.laid_rev = t.doc.rev()
+    t.laid_cols = cols
+    t.rows.clear()
+    let line: u64 = 0
+    let start: u64 = 0
+    loop {
+        let end = (try text.find_from("\n", start)).ok() ?? text.len()
+        let from = start
+        let first = true
+        if cols > 0 {
+            while from < end {
+                let col: u64 = 0
+                let i = from
+                let soft = from
+                while i < end {
+                    let (w, n) = cell_at(text, i, col)
+                    if col + w > cols { break }
+                    col += w
+                    i += n
+                    if text.byte(i - 1) == 32u8 || text.byte(i - 1) == 45u8 { soft = i }
                 }
-                let label = if s.action == "find" { "Find next" }
-                    else if s.action == "save" { "Save" }
-                    else if dirty { "Discard changes and continue" }
-                    else { "Open" }
-                v.button_styled("action", label, button, .Confirm)
-                v.button_styled("cancel", "Cancel", button, .Cancel)
+                if i >= end { break }
+                let cut = if soft > from { soft } else { std.num.max(i, from + 1) }
+                t.rows.push(TextRow { line, start: from, end: cut, first })
+                from = cut
+                first = false
             }
         }
-        v.platform_field_with_hint("body", "Document", "", s.doc.to_str(), s.selection, s.doc.rev(), true,
-            ui.FieldSpec { w: .Fill, h: .Fill, style: body, follow_caret: true })
-        v.on_input({ move event =>
-            let selection = s.selection
-            match move event.kind {
-                .Text { text } => .Send(.Edit { change: ui.FieldChange { operation: .Type, selection, text } })
-                .Key { key, .. } => {
-                    if event.mods.ctrl || event.mods.cmd {
-                        match key {
-                            .Char { ch: 97u32 } => .Send(.SelectAll)
-                            .Char { ch: 99u32 } => .Send(.Clipboard { action: "copy" })
-                            .Char { ch: 120u32 } => .Send(.Clipboard { action: "cut" })
-                            .Char { ch: 118u32 } => .Send(.Clipboard { action: "paste" })
-                            .Char { ch: 122u32 } => if event.mods.shift { .Send(.Redo) } else { .Send(.Undo) }
-                            .Char { ch: 121u32 } => .Send(.Redo)
-                            _ => .Pass
-                        }
-                    } else {
-                        match key {
-                            .Enter => .Send(.Edit { change: ui.FieldChange { operation: .Type, selection, text: "\n" } })
-                            .Space => .Send(.Edit { change: ui.FieldChange { operation: .Type, selection, text: " " } })
-                            .Backspace => .Send(.Edit { change: ui.FieldChange { operation: .Backspace, selection } })
-                            .Delete => .Send(.Edit { change: ui.FieldChange { operation: .ForwardDelete, selection } })
-                            .Left => .Send(.MoveCaret { direction: -1, extend: event.mods.shift })
-                            .Right => .Send(.MoveCaret { direction: 1, extend: event.mods.shift })
-                            .Up => .Send(.MoveCaret { direction: -2, extend: event.mods.shift })
-                            .Down => .Send(.MoveCaret { direction: 2, extend: event.mods.shift })
-                            .Home => .Send(.MoveCaret { direction: -3, extend: event.mods.shift })
-                            .End => .Send(.MoveCaret { direction: 3, extend: event.mods.shift })
-                            _ => .Pass
-                        }
+        t.rows.push(TextRow { line, start: from, end, first })
+        if end >= text.len() { break }
+        start = end + 1
+        line += 1
+    }
+}
+
+/// Snapshots lexer state for every line up to `last`.
+priv fn lex_to(mut t: EditTab, last: u64) {
+    if t.lang is .Plain { return }
+    if t.lexers.is_empty() {
+        t.lexers.push(fresh_lexer(t.lang))
+    }
+    let text = t.doc.to_str()
+    let spans: Vec<syntax.Span> = []
+    let i: u64 = 0
+    while i < t.rows.len() {
+        let r = t.rows[i]
+        i += 1
+        if !r.first { continue }
+        if r.line > last { break }
+        if r.line + 1 < t.lexers.len() { continue }
+        let end = (try text.find_from("\n", r.start)).ok() ?? text.len()
+        let lexer: syntax.Lexer = t.lexers[r.line]
+        syntax.lex_line(mut lexer, text[r.start..end], mut spans)
+        t.lexers.push(lexer)
+    }
+}
+
+priv fn find_all(text: str, query: str, match_case: bool, mut found: Vec<u64>) {
+    found.clear()
+    if query.is_empty() { return }
+    let hay = if match_case { text.clone() } else { std.text.ascii_lower_str(text) }
+    let needle = if match_case { query.clone() } else { std.text.ascii_lower_str(query) }
+    let at: u64 = 0
+    while found.len() < 20000 {
+        let .Some(hit) = (try hay.find_from(needle, at)).ok() else { break }
+        found.push(hit)
+        at = hit + needle.len()
+    }
+}
+
+priv fn row_of(t: EditTab, at: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = t.rows.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if t.rows[mid].start <= at { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+priv fn line_height(size: f32) -> f32 { std.f32.round(size * 1.5) }
+
+priv fn gutter_width(s: EditorState) -> f32 {
+    let lines = s.tabs[s.at].doc.line_count()
+    let digits: u64 = 1
+    while lines >= 10 { lines = lines / 10; digits += 1 }
+    std.num.max(digits, 3).to_f32() * s.cell * s.size + 30.0
+}
+
+priv fn text_height(s: EditorState) -> f32 {
+    let bars = match s.bar { .None => 0.0, .Replace => 90.0, _ => 47.0 }
+    std.f32.max(40.0, s.view_h - 40.0 - 45.0 - 28.0 - bars)
+}
+
+priv fn clamp_scroll(mut s: EditorState) {
+    let lh = line_height(s.size)
+    let rows = s.tabs[s.at].rows.len().to_f32()
+    let most = std.f32.max(0.0, rows * lh + 12.0 - text_height(s) * 0.5)
+    s.tabs[s.at].top = std.f32.max(0.0, std.f32.min(s.tabs[s.at].top, most))
+    s.tabs[s.at].left = if s.wrap { 0.0 } else { std.f32.max(0.0, s.tabs[s.at].left) }
+}
+
+/// Brings layout up to date after any change, and optionally scrolls to the caret.
+priv fn settle(mut s: EditorState, follow: bool) {
+    let cw = s.cell * s.size
+    let room = s.view_w - gutter_width(s) - 26.0
+    let cols: u64 = if s.wrap { std.num.max((room / cw).to_u64(), 12) } else { 0 }
+    let query = if s.bar == .Find || s.bar == .Replace { s.query.clone() } else { "" }
+    lay_out(mut s.tabs[s.at], cols, query, s.match_case, mut s.found)
+    if follow {
+        let lh = line_height(s.size)
+        let t = s.tabs[s.at].sel.caret
+        let row = row_of(s.tabs[s.at], t)
+        let y = row.to_f32() * lh
+        let high = text_height(s)
+        if y < s.tabs[s.at].top + 4.0 { s.tabs[s.at].top = y - 4.0 }
+        if y + lh * 2.0 > s.tabs[s.at].top + high { s.tabs[s.at].top = y + lh * 2.0 - high }
+        let x = col_of(s.tabs[s.at].doc.text(), s.tabs[s.at].rows[row].start, t).to_f32() * cw
+        if x < s.tabs[s.at].left { s.tabs[s.at].left = x - cw * 4.0 }
+        if x > s.tabs[s.at].left + room - cw * 2.0 { s.tabs[s.at].left = x - room + cw * 8.0 }
+    }
+    clamp_scroll(mut s)
+    let last = ((s.tabs[s.at].top + text_height(s)) / line_height(s.size)).to_u64() + 1
+    let line = s.tabs[s.at].rows[std.num.min(last, s.tabs[s.at].rows.len() - 1)].line
+    lex_to(mut s.tabs[s.at], line)
+}
+
+priv fn tone_ink(k: Look, tone: syntax.Tone) -> ui.Color {
+    match tone {
+        .Keyword => k.violet
+        .StringLit => k.green
+        .Comment => k.muted
+        .Number | .Constant => k.amber
+        .Type => k.amber
+        .Function => k.blue
+        .Property | .Parameter => ui.Color.over_srgb(k.text, k.blue, 0.45)
+        .Operator | .Punctuation => ui.Color.over_srgb(k.text, k.muted, 0.55)
+        .Addition => k.green
+        .Deletion => k.accent
+        .Info => k.blue
+        _ => k.text
+    }
+}
+
+priv fn markdown_ink(k: Look, line: str) -> ui.Color {
+    if line.starts_with("#") { return k.blue }
+    if line.starts_with(">") { return k.muted }
+    if line.starts_with("```") || line.starts_with("    ") { return k.green }
+    k.text
+}
+
+priv fn bracket_pair(text: str, caret: u64) -> Option<(u64, u64)> {
+    let at = caret
+    let open: [u8] = "([{"
+    let close: [u8] = ")]}"
+    for side in 0..2 {
+        if side == 1 { if caret == 0 { break }; at = caret - 1 }
+        if at >= text.len() { continue }
+        let b = text.byte(at)
+        for j in 0..3 {
+            if b == open[j] {
+                let depth: u64 = 0
+                for i in at..std.num.min(text.len(), at + 20000) {
+                    if text.byte(i) == open[j] { depth += 1 }
+                    if text.byte(i) == close[j] { depth -= 1; if depth == 0 { return .Some((at, i)) } }
+                }
+            }
+            if b == close[j] {
+                let depth: u64 = 0
+                let i = at + 1
+                while i > 0 && at - (i - 1) < 20000 {
+                    i -= 1
+                    if text.byte(i) == close[j] { depth += 1 }
+                    if text.byte(i) == open[j] { depth -= 1; if depth == 0 { return .Some((i, at)) } }
+                }
+            }
+        }
+    }
+    .None
+}
+
+/// Fills bytes `a..b` of one row, as for a selection or a match.
+priv fn paint_mark(mut v: ui.View<EdMsg>, t: EditTab, x0: f32, y0: f32, cw: f32, lh: f32, row: u64, a: u64, b: u64, fill: ui.Color, edge: ui.Color) {
+    let text = t.doc.text()
+    let r = t.rows[row]
+    let from = std.num.max(a, r.start)
+    let to = std.num.min(b, r.end)
+    if from > to { return }
+    let left = col_of(text, r.start, from)
+    let w = (col_of(text, r.start, to) - left).to_f32() * cw
+    // A selected line break shows as a sliver.
+    let tail = if b > r.end { cw * 0.5 } else { 0.0 }
+    if w + tail > 0.0 {
+        let at = ui.Rect.new(x0 + left.to_f32() * cw, y0 + row.to_f32() * lh, w + tail, lh)
+        let _ = v.paint_rect(ui.PaintRect { at, fill, radius: 2.0, border_w: if edge.a > 0.0 { 1.0 } else { 0.0 }, border_color: edge })
+    }
+}
+
+/// Paints the visible rows into the open group: numbers, marks, text and caret.
+priv fn paint_code(s: EditorState, k: Look, mut v: ui.View<EdMsg>, high: f32) {
+    let t = s.tabs[s.at]
+    let text = t.doc.text()
+    let lh = line_height(s.size)
+    let cw = s.cell * s.size
+    let wide = s.view_w
+    let caret_row = row_of(t, t.sel.caret)
+    let font = ui.Font { size_pt: s.size, face: CODE_FACE, explicit_face: true }
+    let text_dy = (lh - s.size * 1.32) * 0.5
+    let first = (t.top / lh).to_u64()
+    let last = std.num.min(((t.top + high) / lh).to_u64() + 1, t.rows.len())
+    let x0 = 8.0 - t.left
+    let y0 = 6.0 - t.top
+    if t.sel.is_empty() {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, (y0 + caret_row.to_f32() * lh), wide, lh), fill: ui.Color.over_srgb(k.bg, k.text, 0.055) })
+    }
+    if !s.found.is_empty() && (s.bar == .Find || s.bar == .Replace) && first < t.rows.len() && last > first {
+        let lo = t.rows[first].start
+        let hi = t.rows[last - 1].end
+        for hit in s.found {
+            if hit + s.query.len() < lo { continue }
+            if hit > hi { break }
+            let row = row_of(t, hit)
+            paint_mark(mut v, t, x0, y0, cw, lh, row, hit, hit + s.query.len(), ui.Color.over_srgb(k.bg, k.amber, 0.24), ui.Color.over_srgb(k.bg, k.amber, 0.5))
+        }
+    }
+    if !t.sel.is_empty() {
+        for row in first..last {
+            if t.rows[row].end >= t.sel.start() && t.rows[row].start < t.sel.end() {
+                paint_mark(mut v, t, x0, y0, cw, lh, row, t.sel.start(), t.sel.end(), ui.Color.over_srgb(k.bg, k.accent, 0.34), ui.Color.clear())
+            }
+        }
+    } else if bracket_pair(text, t.sel.caret) is .Some(pair) {
+        paint_mark(mut v, t, x0, y0, cw, lh, row_of(t, pair.0), pair.0, pair.0 + 1, ui.Color.over_srgb(k.bg, k.text, 0.14), k.muted)
+        paint_mark(mut v, t, x0, y0, cw, lh, row_of(t, pair.1), pair.1, pair.1 + 1, ui.Color.over_srgb(k.bg, k.text, 0.14), k.muted)
+    }
+    let caret_x = x0 + col_of(text, t.rows[caret_row].start, t.sel.caret).to_f32() * cw
+    if s.asking is .None && !s.picker.open {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(caret_x - 0.5, (y0 + caret_row.to_f32() * lh) + 2.0, 2.0, lh - 4.0), fill: k.accent, radius: 1.0 })
+    }
+    let spans: Vec<syntax.Span> = []
+    let spans_line = std.u64.MAX
+    let line_start: u64 = 0
+    for row in first..last {
+        let r = t.rows[row]
+        let y = (y0 + row.to_f32() * lh) + text_dy
+        let piece = text[r.start..r.end]
+        if t.lang is .Plain {
+            let ink = if t.lang_name == "Markdown" { markdown_ink(k, piece) } else { k.text }
+            paint_run(mut v, text, r.start, r.start, r.end, x0, y, cw, lh, wide, ink, font)
+        } else {
+            if spans_line != r.line {
+                line_start = r.start
+                while line_start > 0 && text.byte(line_start - 1) != 10u8 { line_start -= 1 }
+                let end = (try text.find_from("\n", r.start)).ok() ?? text.len()
+                let lexer: syntax.Lexer = if r.line < t.lexers.len() { t.lexers[r.line] } else { fresh_lexer(t.lang) }
+                syntax.lex_line(mut lexer, text[line_start..end], mut spans)
+                spans_line = r.line
+            }
+            for span in spans {
+                let a = std.num.max(line_start + span.start, r.start)
+                let b = std.num.min(line_start + span.end, r.end)
+                if a < b && !(span.tone is .Space) {
+                    paint_run(mut v, text, r.start, a, b, x0, y, cw, lh, wide, tone_ink(k, span.tone), font)
+                }
+            }
+        }
+    }
+}
+
+/// Line numbers, painted over text that is scrolled sideways under them.
+priv fn paint_gutter(s: EditorState, k: Look, mut v: ui.View<EdMsg>, high: f32) {
+    let t = s.tabs[s.at]
+    let lh = line_height(s.size)
+    let gutter = gutter_width(s)
+    let small = ui.Font { size_pt: s.size - 1.5, face: CODE_FACE, explicit_face: true, align: .Right }
+    let dy = (lh - s.size * 1.32) * 0.5 + 0.75
+    let caret_row = row_of(t, t.sel.caret)
+    let first = (t.top / lh).to_u64()
+    let last = std.num.min(((t.top + high) / lh).to_u64() + 1, t.rows.len())
+    for row in first..last {
+        if t.rows[row].first {
+            let ink = if row == caret_row { k.text } else { k.muted.with_alpha(0.7) }
+            let _ = v.paint_text("${t.rows[row].line + 1}", ui.PaintText { at: ui.Rect.new(6.0, 6.0 + row.to_f32() * lh - t.top + dy, gutter - 24.0, lh), color: ink, font: small })
+        }
+    }
+}
+
+/// Draws `a..b`, one piece per tab stop, on the cell grid.
+priv fn paint_run(mut v: ui.View<EdMsg>, text: str, row_start: u64, a: u64, b: u64, x0: f32, y: f32, cw: f32, lh: f32, wide: f32, ink: ui.Color, font: ui.Font) {
+    let col = col_of(text, row_start, a)
+    let from = a
+    let from_col = col
+    let i = a
+    while i <= b {
+        let stop = i == b || text.byte(i) == 9u8
+        if stop && i > from {
+            let x = x0 + from_col.to_f32() * cw
+            let w = (col - from_col).to_f32() * cw
+            if x < wide && x + w > 0.0 {
+                // Very long lines only draw the part near the window.
+                let to = std.num.min(i, from + 2000)
+                let cut = text.floor_char_boundary(to)
+                let _ = v.paint_text(text[from..cut], ui.PaintText { at: ui.Rect.new(x, y, w + cw * 2.0, lh), color: ink, font })
+            }
+        }
+        if i == b { break }
+        let (w, n) = cell_at(text, i, col)
+        col += w
+        i += n
+        if stop { from = i; from_col = col }
+    }
+}
+
+priv fn draw_editor(s: EditorState, mut v: ui.View<EdMsg>) {
+    let k = look_of(s.palette)
+    let root = v.style(ui.Style { bg: .Some(k.bg) })
+    let bar = bar_style(mut v, k)
+    let t = s.tabs[s.at]
+    let wide = v.width()
+    let high = text_height(s)
+    v.stack("app", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("editor", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+            draw_tabs(s, k, mut v)
+            v.row("tools", ui.Box { w: .Fill, h: .Fixed(44.0), gap: 2.0, align: .Center, style: bar }) { mut v =>
+                tool(mut v, k, "new", "new", "New  Ctrl+N", false, true, .Do { cmd: .New })
+                tool(mut v, k, "open", "folder-open", "Open  Ctrl+O", false, true, .Do { cmd: .Open })
+                tool(mut v, k, "save", "save", "Save  Ctrl+S", false, t.dirty || t.file.is_empty(), .Do { cmd: .Save })
+                tool(mut v, k, "save-as", "save-as", "Save as  Ctrl+Shift+S", false, true, .Do { cmd: .SaveAs })
+                divider(mut v, k, "d1")
+                tool(mut v, k, "undo", "undo", "Undo  Ctrl+Z", false, t.doc.undo_len() > 0, .Do { cmd: .Undo })
+                tool(mut v, k, "redo", "redo", "Redo  Ctrl+Y", false, t.doc.redo_len() > 0, .Do { cmd: .Redo })
+                divider(mut v, k, "d2")
+                tool(mut v, k, "cut", "cut", "Cut  Ctrl+X", false, !t.sel.is_empty(), .Do { cmd: .Cut })
+                tool(mut v, k, "copy", "copy", "Copy  Ctrl+C", false, !t.sel.is_empty(), .Do { cmd: .Copy })
+                tool(mut v, k, "paste", "paste", "Paste  Ctrl+V", false, true, .Do { cmd: .Paste })
+                divider(mut v, k, "d3")
+                tool(mut v, k, "find", "search", "Find  Ctrl+F", s.bar == .Find, true, .Do { cmd: .Find })
+                tool(mut v, k, "replace", "replace", "Replace  Ctrl+H", s.bar == .Replace, true, .Do { cmd: .Replace })
+                tool(mut v, k, "wrap", "wrap", "Wrap long lines", s.wrap, true, .Do { cmd: .Wrap })
+                if t.lang_name == "Markdown" && wide > 780.0 {
+                    divider(mut v, k, "d4")
+                    tool(mut v, k, "heading", "heading", "Heading", false, true, .Do { cmd: .Heading })
+                    tool(mut v, k, "bold", "bold", "Bold  Ctrl+B", false, true, .Do { cmd: .Bold })
+                    tool(mut v, k, "italic", "italic", "Italic  Ctrl+I", false, true, .Do { cmd: .Italic })
+                    tool(mut v, k, "code", "code", "Inline code", false, true, .Do { cmd: .Code })
+                    tool(mut v, k, "link", "link", "Link", false, true, .Do { cmd: .Link })
+                }
+                v.space()
+                tool(mut v, k, "smaller", "zoom-out", "Smaller text  Ctrl+−", false, s.size > 9.0, .Do { cmd: .ZoomOut }, .BelowLeft)
+                tool(mut v, k, "larger", "zoom-in", "Larger text  Ctrl++", false, s.size < 32.0, .Do { cmd: .ZoomIn }, .BelowLeft)
+            }
+            hairline(mut v, k, "line")
+            if s.bar != .None { draw_find(s, k, mut v) }
+            let page = v.style(ui.Style { clip_children: true, bg: .Some(k.bg) })
+            v.row("page", ui.Box { w: .Fill, h: .Fixed(high) }) { mut v =>
+                v.col("gutter", ui.Box { w: .Fixed(gutter_width(s)), h: .Fill }) { mut v =>
+                    v.decorative()
+                    paint_gutter(s, k, mut v, high)
+                }
+                v.col("body", ui.Box { w: .Fill, h: .Fill, style: page }) { mut v =>
+                    v.describe_label("Document text")
+                    paint_code(s, k, mut v, high)
+                }
+                let lh = line_height(s.size)
+                let cw = s.cell * s.size
+                let left = t.left - 8.0
+                let top = t.top
+                v.on_input({ move e =>
+                    let row = (e.y - 6.0 + top) / lh
+                    let col = (e.x + left) / cw
+                    match move e.kind {
+                        .Down { button, clicks } => if button is .Left { .Send(.Down { row, col, extend: e.mods.shift, clicks }) } else { .Pass }
+                        .Move => if s.dragging { .Send(.DragTo { row, col }) } else { .Pass }
+                        .Up { .. } | .Cancel => .Send(.Release)
+                        .Wheel { dx, dy, .. } => .Send(.Wheel { dx, dy })
+                        .Text { text } => .Send(.Type { text })
+                        .Key { key, .. } => .Send(.Key { key, mods: e.mods })
+                        _ => .Pass
                     }
-                }
-                _ => .Pass
+                })
+                v.cursor(.Text)
+                draw_scrollbar(s, k, mut v, high)
             }
-        })
-        if v.request is .Some(request) {
-            if request.route.target.owner.key == v.last_id().bits && request.route.kind is .MultiLine {
-                v.request_consumed = true
-                v.reply = .Some(.Edit { change: request.change.clone() })
-            }
+            draw_status(s, k, mut v)
         }
-        let prefix = s.doc.text()[0..s.selection.caret]
-        let line = std.bytes.count_byte(prefix, 10u8) + 1
-        let status = if s.notice.is_empty() { "Line $line  ·  ${s.doc.line_count()} lines  ·  UTF-8" } else { s.notice.clone() }
-        v.text("status", status, button)
+        if s.picker.open { draw_picker(s.picker, k, mut v, { move msg => EdMsg.Pick { msg: move msg } }) }
+        if s.asking is .Some(at) { draw_save_prompt(s, k, at, mut v) }
     }
-    v.key(.Char { ch: 110u32 }, ui.Mods { ctrl: true }, .New)
-    v.key(.Char { ch: 111u32 }, ui.Mods { ctrl: true }, .Open)
-    v.key(.Char { ch: 115u32 }, ui.Mods { ctrl: true }, .Save)
-    v.key(.Char { ch: 102u32 }, ui.Mods { ctrl: true }, .Find)
-    v.key(.Escape, ui.Mods {}, .Cancel)
+    if s.picker.open || s.asking.is_some() { return }
+    // These also work while a toolbar field has the keyboard.
+    ctrl_key(mut v, 110u32, false, .Do { cmd: .New })
+    ctrl_key(mut v, 111u32, false, .Do { cmd: .Open })
+    ctrl_key(mut v, 115u32, false, .Do { cmd: .Save })
+    ctrl_key(mut v, 115u32, true, .Do { cmd: .SaveAs })
+    ctrl_key(mut v, 102u32, false, .Do { cmd: .Find })
+    ctrl_key(mut v, 104u32, false, .Do { cmd: .Replace })
+    ctrl_key(mut v, 103u32, false, .Do { cmd: .GoTo })
+    ctrl_key(mut v, 119u32, false, .Do { cmd: .CloseTab })
+    v.key(.F { n: 3u8 }, ui.Mods {}, .Do { cmd: .FindNext })
+    v.key(.F { n: 3u8 }, ui.Mods { shift: true }, .Do { cmd: .FindPrevious })
+    v.key(.Escape, ui.Mods {}, .Do { cmd: .CloseBar })
 }
 
-priv fn edit_document(mut s: EditorState, change: ui.FieldChange) {
-    if change.basis is .Some(rev) && rev != s.doc.rev() { return }
-    let text = s.doc.to_str()
-    let selection = ui.doc.Selection {
-        anchor: ui.doc.boundary(text, change.selection.anchor, .Before)
-        caret: ui.doc.boundary(text, change.selection.caret, .Before)
-    }
-    s.selection = selection
-    if change.operation is .Select { return }
-    let edit: ui.doc.Edit = match change.operation {
-        .Undo => .Undo
-        .Redo => .Redo
-        .Backspace | .ForwardDelete | .Cut => {
-            let span = selection
-            if span.is_empty() {
-                if change.operation is .Backspace && span.caret > 0 {
-                    span.anchor = ui.doc.boundary(text, span.caret - 1, .Before)
-                }
-                if change.operation is .ForwardDelete && span.caret < text.len() {
-                    span.caret = ui.doc.boundary(text, span.caret + 1, .After)
+priv fn draw_tabs(s: EditorState, k: Look, mut v: ui.View<EdMsg>) {
+    let strip = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(k.bg, k.text, if k.light { 0.05 } else { 0.0 })), pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0 }, clip_children: true })
+    let wide = v.width() - 60.0
+    let each = std.f32.max(84.0, std.f32.min(210.0, wide / s.tabs.len().to_f32() - 2.0))
+    v.row("tabs", ui.Box { w: .Fill, h: .Fixed(40.0), gap: 2.0, align: .End, style: strip }) { mut v =>
+        // Keep the open tab in view when there are more than fit.
+        let fits = std.num.max((wide / (each + 2.0)).to_u64(), 1)
+        let first = if s.at >= fits { s.at + 1 - fits } else { 0 }
+        for i in first..std.num.min(s.tabs.len(), first + fits) {
+            let t = s.tabs[i]
+            let active = i == s.at
+            let name = if t.file.is_empty() { "Untitled" } else { std.path.file_name(t.file) ?? t.file.clone() }
+            let st = v.style(ui.Style {
+                bg: .Some(if active { k.surface } else { ui.Color.clear() })
+                hover_bg: .Some(if active { k.surface } else { k.hover })
+                radii: .Some(ui.CornerRadii { tl: 8.0, tr: 8.0, br: 0.0, bl: 0.0 })
+                pad: ui.Insets { left: 12.0, top: 0.0, right: 5.0, bottom: 0.0 }
+            })
+            let label = ink_style(mut v, if active { k.text } else { k.muted }, 12.5, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+            v.row_at("tab", i, ui.Box { w: .Fixed(each), h: .Fixed(34.0), gap: 8.0, align: .Center, style: st }) { mut v =>
+                v.on_click(.Tab { at: i })
+                v.describe_label(name)
+                if active { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, each, 2.0), fill: k.accent }) }
+                icon(mut v, "kind", file_symbol(if t.file.is_empty() { "a.txt" } else { t.file.clone() }, false), 14.0, if active { k.accent } else { k.muted })
+                v.text_box("name", truncate_label(name, ((each - 66.0) / 6.8).to_u64()), .Fill, .Hug, label)
+                let close_id = v.scope_id().child("close")
+                let close = v.style(ui.Style { hover_bg: .Some(k.press), radius: 5.0, pad: ui.Insets.all(5.0) })
+                let over = v.is_hovered(close_id)
+                v.stack("close", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), style: close }) { mut v =>
+                    v.on_click(.Close { at: i })
+                    v.describe_label("Close tab")
+                    if t.dirty && !over {
+                        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 8.0, 8.0), fill: k.accent, radius: 4.0, pin_x: .Center, pin_y: .Center })
+                    } else { icon(mut v, "x", "close", 12.0, k.muted) }
                 }
             }
-            .Replace { selection: span, text: "" }
         }
-        _ => .Replace { selection, text: change.text.clone() }
-    }
-    if (s.doc.apply(s.doc.rev(), edit)).is_some() {
-        let caret = s.doc.last_caret() ?? 0
-        s.selection = ui.doc.Selection { anchor: caret, caret }
-        s.notice = ""
+        let add = v.style(ui.Style { hover_bg: .Some(k.hover), radius: 7.0, pad: ui.Insets.all(7.0) })
+        v.stack("add", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), style: add }) { mut v =>
+            v.on_click(.Do { cmd: .New })
+            v.describe_label("New tab")
+            icon(mut v, "plus", "plus", 14.0, k.muted)
+        }
     }
 }
 
-priv fn move_editor_caret(mut s: EditorState, direction: i64, extend: bool) {
-    let text = s.doc.to_str()
-    let old = s.selection.caret
-    let caret = old
-    if direction == -1 && old > 0 { caret = ui.doc.boundary(text, old - 1, .Before) }
-    if direction == 1 && old < text.len() { caret = ui.doc.boundary(text, old + 1, .After) }
-    if direction <= -2 || direction >= 2 {
-        let start = old
-        while start > 0 && text.byte(start - 1) != 10u8 { start -= 1 }
-        let end = (try text.find_from("\n", old)).ok() ?? text.len()
-        if direction == -3 { caret = start }
-        if direction == 3 { caret = end }
-        if direction == -2 && start > 0 {
-            let previous = start - 1
-            while previous > 0 && text.byte(previous - 1) != 10u8 { previous -= 1 }
-            caret = std.num.min(previous + old - start, start - 1)
+priv fn draw_find(s: EditorState, k: Look, mut v: ui.View<EdMsg>) {
+    let bar = bar_style(mut v, k)
+    let note = ink_style(mut v, if !s.query.is_empty() && s.found.is_empty() { k.accent } else { k.muted }, 12.0, ui.FACE_REGULAR)
+    let rows: f32 = if s.bar == .Replace { 89.0 } else { 46.0 }
+    v.col("find-bar", ui.Box { w: .Fill, h: .Fixed(rows), style: bar }) { mut v =>
+        v.row("first", ui.Box { w: .Fill, h: .Fixed(46.0), gap: 6.0, align: .Center }) { mut v =>
+            if s.bar == .GoTo {
+                let field = field_style(mut v, k, s.line)
+                v.field("line", "Line number", s.line, ui.FieldSpec { style: field, w: .Fixed(160.0), h: .Fixed(32.0) }, { move value => .Line { value: move value } })
+                v.on_key(.Enter, ui.Mods {}, .Do { cmd: .AcceptGoTo })
+                push(mut v, k, "go", "", "Go to line", .Primary, .Do { cmd: .AcceptGoTo })
+                v.text("of", "of ${s.tabs[s.at].doc.line_count()}", note)
+            } else {
+                let field = field_style(mut v, k, s.query)
+                v.field("query", "Find", s.query, ui.FieldSpec { style: field, w: .Fixed(260.0), h: .Fixed(32.0) }, { move value => .Query { value: move value } })
+                v.on_key(.Enter, ui.Mods {}, .Do { cmd: .FindNext })
+                v.on_key(.Enter, ui.Mods { shift: true }, .Do { cmd: .FindPrevious })
+                tool(mut v, k, "previous", "up", "Previous  Shift+F3", false, !s.found.is_empty(), .Do { cmd: .FindPrevious })
+                tool(mut v, k, "next", "down", "Next  F3", false, !s.found.is_empty(), .Do { cmd: .FindNext })
+                chip(mut v, k, "case", "Aa", s.match_case, .Do { cmd: .MatchCase })
+                let count = if s.query.is_empty() { "" } else if s.found.is_empty() { "No matches" }
+                    else {
+                        let here: u64 = 0
+                        for i in 0..s.found.len() { if s.found[i] == s.tabs[s.at].sel.start() && !s.tabs[s.at].sel.is_empty() { here = i + 1; break } }
+                        if here > 0 { "$here of ${s.found.len()}" } else { "${s.found.len()} found" }
+                    }
+                v.text("count", count, note)
+            }
+            v.space()
+            tool(mut v, k, "close", "close", "Close  Esc", false, true, .Do { cmd: .CloseBar }, .BelowLeft)
         }
-        if direction == 2 && end < text.len() {
-            let next = end + 1
-            let next_end = (try text.find_from("\n", next)).ok() ?? text.len()
-            caret = std.num.min(next + old - start, next_end)
+        if s.bar == .Replace {
+            v.row("second", ui.Box { w: .Fill, h: .Fixed(42.0), gap: 6.0 }) { mut v =>
+                let field = field_style(mut v, k, s.swap)
+                v.field("swap", "Replace with", s.swap, ui.FieldSpec { style: field, w: .Fixed(260.0), h: .Fixed(32.0) }, { move value => .Swap { value: move value } })
+                v.on_key(.Enter, ui.Mods {}, .Do { cmd: .ReplaceOne })
+                push(mut v, k, "one", "", "Replace", .Plain, .Do { cmd: .ReplaceOne })
+                push(mut v, k, "all", "", "Replace all", .Plain, .Do { cmd: .ReplaceAll })
+            }
         }
     }
-    caret = ui.doc.boundary(text, caret, .Before)
-    s.selection = ui.doc.Selection { anchor: if extend { s.selection.anchor } else { caret }, caret }
+    hairline(mut v, k, "find-line")
 }
 
-priv fn editor_open(mut s: EditorState, path: str) needs { std.sys.Fs } {
-    let .Some(bytes) = (try std.sys.Fs.read_regular_bounded(path, 4194304)).ok() else { s.notice = "Could not read this file (4 MiB limit)."; return }
-    let .Some(text) = (try bytes.to_str()).ok() else { s.notice = "Choose a UTF-8 text file."; return }
-    if text.contains("\0") { s.notice = "Choose a text file."; return }
-    s.doc = ui.doc.Document.new(text.clone(), ui.doc.HistoryLimit {})
-    s.saved = move text
-    s.file = path.clone()
-    s.selection = ui.doc.Selection {}
-    s.action = ""
+priv fn draw_scrollbar(s: EditorState, k: Look, mut v: ui.View<EdMsg>, high: f32) {
+    let lh = line_height(s.size)
+    let total = s.tabs[s.at].rows.len().to_f32() * lh + 12.0
+    let reach = std.f32.max(1.0, total - high * 0.5)
+    let thumb = std.f32.max(32.0, high * high / (total + high * 0.5))
+    let y = (high - thumb) * std.f32.min(1.0, s.tabs[s.at].top / reach)
+    let lit = v.is_hovered(v.scope_id().child("rail"))
+    v.col("rail", ui.Box { w: .Fixed(13.0), h: .Fill }) { mut v =>
+        if total > high {
+            v.on_drag({ e =>
+                if e.kind is .Cancel || e.kind is .End { return .None }
+                .Some(.Scroll { top: (e.y - e.rect.y - thumb * 0.5) / (high - thumb) * reach })
+            })
+            let fill = ui.Color.over_srgb(k.bg, k.muted, if lit { 0.8 } else { 0.45 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(if lit { 3.0 } else { 5.0 }, y + 2.0, if lit { 8.0 } else { 5.0 }, thumb - 4.0), fill, radius: 4.0 })
+        }
+    }
+}
+
+priv fn draw_status(s: EditorState, k: Look, mut v: ui.View<EdMsg>) {
+    let t = s.tabs[s.at]
+    let strip = v.style(ui.Style { bg: .Some(k.surface), pad: ui.Insets.xy(14.0, 0.0) })
+    let note = ink_style(mut v, k.muted, 11.5, ui.FACE_REGULAR)
+    let loud = ink_style(mut v, k.text, 11.5, ui.FACE_MEDIUM)
+    let row = t.rows[row_of(t, t.sel.caret)]
+    let start = t.sel.caret
+    while start > 0 && t.doc.text().byte(start - 1) != 10u8 { start -= 1 }
+    hairline(mut v, k, "status-line")
+    v.row("status", ui.Box { w: .Fill, h: .Fixed(27.0), gap: 18.0, align: .Center, style: strip }) { mut v =>
+        v.text("where", "Ln ${row.line + 1}, Col ${col_of(t.doc.text(), start, t.sel.caret) + 1}", note)
+        if !t.sel.is_empty() { v.text("selected", "${t.sel.end() - t.sel.start()} selected", note) }
+        if !s.notice.is_empty() { v.text("notice", s.notice, loud) }
+        v.space()
+        if v.width() > 640.0 {
+            v.text("lines", if t.doc.line_count() == 1 { "1 line" } else { "${t.doc.line_count()} lines" }, note)
+            v.text("size", size_label(t.doc.len()), note)
+        }
+        v.text("language", t.lang_name, note)
+        v.text("ending", if t.crlf { "CRLF" } else { "LF" }, note)
+        v.text("encoding", "UTF-8", note)
+    }
+}
+
+priv fn draw_save_prompt(s: EditorState, k: Look, at: u64, mut v: ui.View<EdMsg>) {
+    let name = if s.tabs[at].file.is_empty() { "Untitled" } else { std.path.file_name(s.tabs[at].file) ?? "" }
+    let title = ink_style(mut v, k.text, 16.0, ui.FACE_SEMIBOLD)
+    let body = ink_style(mut v, k.muted, 13.0, ui.FACE_REGULAR)
+    let pad = v.style(ui.Style { pad: ui.Insets.all(22.0) })
+    open_sheet(mut v, k, 420.0, 0.0) { mut v =>
+        v.col("ask", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: pad }) { mut v =>
+            v.text("title", "Save changes to ${truncate_label(name, 28)}?", title)
+            v.text("body", "Your changes will be lost if you don't save them.", body)
+            v.spacer("gap", .Fill, .Fixed(8.0))
+            v.row("choices", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                push(mut v, k, "discard", "", "Don't save", .Danger, .Do { cmd: .PromptDiscard })
+                v.space()
+                push(mut v, k, "cancel", "", "Cancel", .Plain, .Do { cmd: .PromptCancel })
+                push(mut v, k, "save", "", "Save", .Primary, .Do { cmd: .PromptSave })
+            }
+        }
+    }
+    v.key(.Escape, ui.Mods {}, .Do { cmd: .PromptCancel })
+    v.key(.Enter, ui.Mods {}, .Do { cmd: .PromptSave })
+}
+
+/// Replaces `a..b` with `text` as one undo step and leaves the caret after it.
+priv fn replace_span(mut t: EditTab, a: u64, b: u64, text: str) {
+    let span = ui.doc.Selection { anchor: a, caret: b }
+    if t.doc.apply(t.doc.rev(), .Replace { selection: span, text: text.clone() }).is_some() {
+        let caret = a + text.len()
+        t.sel = ui.doc.Selection { anchor: caret, caret }
+    }
+}
+
+priv fn history(mut t: EditTab, redo: bool) {
+    let edit: ui.doc.Edit = if redo { .Redo } else { .Undo }
+    if t.doc.apply(t.doc.rev(), edit).is_some() {
+        let caret = t.doc.last_caret() ?? 0
+        t.sel = ui.doc.Selection { anchor: caret, caret }
+    }
+}
+
+priv fn step_back(text: str, at: u64) -> u64 { if at == 0 { 0 } else { ui.doc.boundary(text, at - 1, .Before) } }
+priv fn step_on(text: str, at: u64) -> u64 { if at >= text.len() { text.len() } else { ui.doc.boundary(text, at + 1, .After) } }
+
+priv fn word_class(b: u8) -> u64 {
+    if b == 32u8 || b == 9u8 || b == 10u8 { 0 }
+    else if b >= 128u8 || b == 95u8 || (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) { 1 }
+    else { 2 }
+}
+
+priv fn word_back(text: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 && word_class(text.byte(i - 1)) == 0 { i -= 1 }
+    if i == 0 { return 0 }
+    let kind = word_class(text.byte(i - 1))
+    while i > 0 && word_class(text.byte(i - 1)) == kind { i -= 1 }
+    i
+}
+
+priv fn word_on(text: str, at: u64) -> u64 {
+    let i = at
+    if i >= text.len() { return text.len() }
+    let kind = word_class(text.byte(i))
+    while i < text.len() && word_class(text.byte(i)) == kind { i += 1 }
+    while i < text.len() && (text.byte(i) == 32u8 || text.byte(i) == 9u8) { i += 1 }
+    i
+}
+
+priv fn line_start_of(text: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 && text.byte(i - 1) != 10u8 { i -= 1 }
+    i
+}
+priv fn line_end_of(text: str, at: u64) -> u64 { (try text.find_from("\n", at)).ok() ?? text.len() }
+
+priv fn own_lines(text: str, a: u64, b: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let from = a
+    while from <= b {
+        let end = std.num.min((try text.find_from("\n", from)).ok() ?? b, b)
+        let line = ""
+        line.push(text[from..end])
+        out.push(move line)
+        from = end + 1
+    }
+    out
+}
+
+/// Adds or removes `mark` at the start of every selected line, as one undo step.
+priv fn prefix_lines(mut t: EditTab, mark: str, mode: EdCmd) {
+    let text = t.doc.to_str()
+    let a = line_start_of(text, t.sel.start())
+    let tail = if t.sel.end() > t.sel.start() && text.byte(t.sel.end() - 1) == 10u8 { t.sel.end() - 1 } else { t.sel.end() }
+    let b = line_end_of(text, tail)
+    let lines = own_lines(text, a, b)
+    let all_marked = true
+    for line in lines { if !line.trim().is_empty() && !line.trim().starts_with(mark.trim()) { all_marked = false } }
+    let out: Vec<str> = []
+    for line in lines {
+        if mode == .Indent { out.push(if line.is_empty() && lines.len() > 1 { "" } else { "$mark$line" }) }
+        else if mode == .Outdent {
+            let cut: u64 = 0
+            if line.starts_with("\t") { cut = 1 }
+            else { while cut < TAB_COLS && cut < line.len() && line.byte(cut) == 32u8 { cut += 1 } }
+            out.push(line[cut..line.len()].clone())
+        } else if all_marked {
+            let at = (try line.find(mark.trim())).ok() ?? 0
+            let end = at + mark.trim().len()
+            let skip: u64 = if end < line.len() && line.byte(end) == 32u8 { 1 } else { 0 }
+            out.push(if line.trim().is_empty() { line.clone() } else { "${line[0..at]}${line[end + skip..line.len()]}" })
+        } else {
+            let at: u64 = 0
+            while at < line.len() && (line.byte(at) == 32u8 || line.byte(at) == 9u8) { at += 1 }
+            out.push(if line.trim().is_empty() { line.clone() } else { "${line[0..at]}$mark${line[at..line.len()]}" })
+        }
+    }
+    let next = std.text.join(out, "\n")
+    let single = t.sel.is_empty()
+    let caret = t.sel.caret
+    replace_span(mut t, a, b, next)
+    if single {
+        let grown = next.len() + caret
+        let shifted = if grown > b - a + a { grown - (b - a) } else { a }
+        let at = ui.doc.boundary(t.doc.text(), std.num.clamp(shifted, a, a + next.len()), .Before)
+        t.sel = ui.doc.Selection { anchor: at, caret: at }
+    } else { t.sel = ui.doc.Selection { anchor: a, caret: a + next.len() } }
+}
+
+priv fn comment_mark(t: EditTab) -> str {
+    match t.lang {
+        .Python | .Shell | .Config => "# "
+        .Sql => "-- "
+        .Plain => if t.lang_name == "Markdown" { "> " } else { "# " }
+        _ => "// "
+    }
+}
+
+priv fn wrap_selection(mut t: EditTab, before: str, after: str) {
+    let a = t.sel.start()
+    let b = t.sel.end()
+    let inner = t.doc.to_str()[a..b].clone()
+    replace_span(mut t, a, b, "$before$inner$after")
+    let from = a + before.len()
+    t.sel = ui.doc.Selection { anchor: from, caret: from + inner.len() }
+}
+
+priv fn type_text(mut t: EditTab, typed: str) {
+    let text = t.doc.to_str()
+    let a = t.sel.start()
+    let b = t.sel.end()
+    if t.lang_name != "Plain text" && t.lang_name != "Markdown" && typed.len() == 1 {
+        let pair = match typed { "(" => ")", "[" => "]", "{" => "}", "\"" => "\"", _ => "" }
+        // Typing a closer the editor already added steps over it.
+        if t.sel.is_empty() && b < text.len() && (typed == ")" || typed == "]" || typed == "}" || typed == "\"") && text[b..b + 1] == typed {
+            t.sel = ui.doc.Selection { anchor: b + 1, caret: b + 1 }
+            return
+        }
+        if !pair.is_empty() {
+            if !t.sel.is_empty() { wrap_selection(mut t, typed, pair); return }
+            let clear = b >= text.len() || word_class(text.byte(b)) == 0 || text.byte(b) == 41u8 || text.byte(b) == 93u8 || text.byte(b) == 125u8
+            let after_word = typed == "\"" && a > 0 && word_class(text.byte(a - 1)) == 1
+            if clear && !after_word {
+                replace_span(mut t, a, b, "$typed$pair")
+                t.sel = ui.doc.Selection { anchor: a + 1, caret: a + 1 }
+                return
+            }
+        }
+    }
+    replace_span(mut t, a, b, typed)
+}
+
+priv fn new_line(mut t: EditTab) {
+    let text = t.doc.to_str()
+    let a = t.sel.start()
+    let b = t.sel.end()
+    let start = line_start_of(text, a)
+    let i = start
+    while i < a && (text.byte(i) == 32u8 || text.byte(i) == 9u8) { i += 1 }
+    let pad = text[start..i].clone()
+    let opened = a > start && (text.byte(a - 1) == 123u8 || text.byte(a - 1) == 40u8 || text.byte(a - 1) == 91u8 || (text.byte(a - 1) == 58u8 && t.lang is .Python))
+    let step = if pad.contains("\t") { "\t" } else { "    " }
+    if opened && b < text.len() && (text.byte(b) == 125u8 || text.byte(b) == 41u8 || text.byte(b) == 93u8) {
+        replace_span(mut t, a, b, "\n$pad$step\n$pad")
+        let caret = a + 1 + pad.len() + step.len()
+        t.sel = ui.doc.Selection { anchor: caret, caret }
+    } else { replace_span(mut t, a, b, if opened { "\n$pad$step" } else { "\n$pad" }) }
+}
+
+/// Moves the caret for a navigation key; returns whether `key` was one.
+priv fn move_caret(mut t: EditTab, key: ui.KeyIn, ctrl: bool, extend: bool, page: u64) -> bool {
+    let text = t.doc.to_str()
+    let at = t.sel.caret
+    let vertical = false
+    let collapse = !extend && !t.sel.is_empty() && !ctrl
+    let row = row_of(t, at)
+    let next = at
+    match key {
+        .Left => next = if collapse { t.sel.start() } else if ctrl { word_back(text, at) } else { step_back(text, at) }
+        .Right => next = if collapse { t.sel.end() } else if ctrl { word_on(text, at) } else { step_on(text, at) }
+        .Home => {
+            if ctrl { next = 0 }
+            else {
+                // First to the indent, then to the very start.
+                let start = t.rows[row].start
+                let i = start
+                while i < t.rows[row].end && (text.byte(i) == 32u8 || text.byte(i) == 9u8) { i += 1 }
+                next = if at == i { start } else { i }
+            }
+        }
+        .End => next = if ctrl { text.len() } else { t.rows[row].end }
+        .Up | .Down | .PageUp | .PageDown => {
+            vertical = true
+            if t.goal == 0 { t.goal = col_of(text, t.rows[row].start, at) + 1 }
+            let step: u64 = if key is .PageUp || key is .PageDown { page } else { 1 }
+            let back = key is .Up || key is .PageUp
+            if back && row == 0 { next = 0 }
+            else if !back && row + 1 == t.rows.len() { next = text.len() }
+            else {
+                let to = if back { if row > step { row - step } else { 0 } } else { std.num.min(row + step, t.rows.len() - 1) }
+                next = byte_at_col(text, t.rows[to].start, t.rows[to].end, (t.goal - 1).to_f32())
+            }
+        }
+        _ => return false
+    }
+    if !vertical { t.goal = 0 }
+    t.sel = ui.doc.Selection { anchor: if extend { t.sel.anchor } else { next }, caret: next }
+    true
+}
+
+priv fn hit_byte(t: EditTab, row: f32, col: f32) -> u64 {
+    let at = std.num.min(std.f32.max(0.0, row).to_u64(), t.rows.len() - 1)
+    byte_at_col(t.doc.text(), t.rows[at].start, t.rows[at].end, std.f32.max(0.0, col))
+}
+
+/// One click sets the caret, two select a word and three a line.
+priv fn point_at(mut t: EditTab, hit: u64, extend: bool, clicks: u32) {
+    t.goal = 0
+    let text = t.doc.to_str()
+    if clicks == 2 {
+        // A click on the right half of a word's last letter still means that word.
+        let back = hit > 0 && word_class(text.byte(hit - 1)) == 1 && (hit == text.len() || word_class(text.byte(hit)) != 1)
+        let a = if back { hit - 1 } else { hit }
+        let b = a
+        let kind = if a < text.len() { word_class(text.byte(a)) } else { 0 }
+        while a > 0 && word_class(text.byte(a - 1)) == kind && text.byte(a - 1) != 10u8 { a -= 1 }
+        while b < text.len() && word_class(text.byte(b)) == kind && text.byte(b) != 10u8 { b += 1 }
+        t.sel = ui.doc.Selection { anchor: a, caret: b }
+    } else if clicks >= 3 {
+        t.sel = ui.doc.Selection { anchor: line_start_of(text, hit), caret: std.num.min(line_end_of(text, hit) + 1, text.len()) }
+    } else { t.sel = ui.doc.Selection { anchor: if extend { t.sel.anchor } else { hit }, caret: hit } }
+}
+
+priv fn load_file(mut s: EditorState, path: str) needs { std.sys.Fs } {
+    for i in 0..s.tabs.len() { if s.tabs[i].file == path { s.at = i; return } }
+    let .Some(bytes) = (try std.sys.Fs.read_regular_bounded(path, 8388608)).ok() else {
+        s.notice = if std.sys.Fs.exists(path) ?? false { "This file can't be opened (8 MB limit)" } else { "No such file: $path" }
+        return
+    }
+    let .Some(raw) = (try bytes.to_str()).ok() else { s.notice = "This isn't a text file"; return }
+    if raw.contains("\0") { s.notice = "This isn't a text file"; return }
+    let crlf = raw.contains("\r\n")
+    let text = if crlf { raw.replace("\r\n", "\n") } else { raw }
+    let (lang, lang_name) = language_of(path)
+    let t = new_tab()
+    t.doc = ui.doc.Document.new(text.clone(), ui.doc.HistoryLimit { edits: 2000, bytes: 16777216 })
+    t.saved = text
+    t.file = path.clone()
+    t.crlf = crlf
+    t.lang = lang
+    t.lang_name = lang_name
+    // An untouched blank tab gives way to the opened file.
+    if s.tabs.len() == 1 && s.tabs[0].file.is_empty() && s.tabs[0].doc.len() == 0 { s.tabs[0] = move t; s.at = 0 }
+    else { s.tabs.push(move t); s.at = s.tabs.len() - 1 }
     s.notice = ""
 }
 
-priv fn editor_save(mut s: EditorState, path: str) needs { std.sys.Fs } {
-    if path.is_empty() { s.notice = "Enter a file path."; return }
-    if path != s.file && (std.sys.Fs.exists(path) ?? false) { s.notice = "Choose a new path for Save As."; return }
-    let bytes = std.bytes.of_str(s.doc.text())
-    if !(try std.sys.Fs.write_atomic(path, bytes.view_of())).is_ok() { s.notice = "Could not save this file."; return }
-    s.saved = s.doc.to_str()
-    s.file = path.clone()
-    s.action = ""
-    s.notice = "Saved."
+priv fn write_tab(mut s: EditorState, at: u64, path: str) -> bool needs { std.sys.Fs } {
+    let text = s.tabs[at].doc.to_str()
+    let out = if s.tabs[at].crlf { text.replace("\n", "\r\n") } else { text.clone() }
+    let bytes = std.bytes.of_str(out)
+    if (try std.sys.Fs.write_atomic(path, bytes.view_of())).is_err() { s.notice = "Couldn't save ${std.path.file_name(path) ?? path.clone()}"; return false }
+    s.tabs[at].saved = text
+    s.tabs[at].dirty = false
+    if s.tabs[at].file != path {
+        let (lang, lang_name) = language_of(path)
+        s.tabs[at].lang = lang
+        s.tabs[at].lang_name = lang_name
+        s.tabs[at].lexers.clear()
+        s.tabs[at].file = path.clone()
+    }
+    s.notice = "Saved"
+    true
 }
 
-priv fn editor_clipboard(mut s: EditorState, action: str) needs { std.sys.Process } {
-    if action == "paste" {
-        let command = std.sys.command("wl-paste")
-        command.args = ["-n"]
-        command.timeout_ns = 2000000000
-        let .Some(output) = (try std.sys.run_bytes(command, 4194304)).ok() else { s.notice = "Could not read the clipboard."; return }
-        if output.truncated || output.timed_out { s.notice = "Clipboard text is unavailable or too large."; return }
-        if (try output.stdout.to_str()).ok() is .Some(text) {
-            edit_document(mut s, ui.FieldChange { operation: .Paste, selection: s.selection, text })
-        }
-        return
+priv fn save_tab(mut s: EditorState, at: u64, as_new: bool) needs { std.sys.Env, std.sys.Fs } {
+    if !as_new && !s.tabs[at].file.is_empty() { let _ = write_tab(mut s, at, s.tabs[at].file.clone()); return }
+    let name = if s.tabs[at].file.is_empty() { "Untitled.txt" } else { std.path.file_name(s.tabs[at].file) ?? "" }
+    picker_show(mut s.picker, .Text, true, "Save as", s.tabs[at].file, name)
+}
+
+priv fn drop_tab(mut s: EditorState, at: u64) {
+    let _ = try s.tabs.remove(at)
+    if s.tabs.is_empty() {
+        if s.closing { s.quit = true }
+        s.tabs.push(new_tab())
     }
-    if s.selection.is_empty() { return }
-    let text = s.doc.to_str()
-    let command = std.sys.command("wl-copy")
-    command.args = ["--", text[s.selection.start()..s.selection.end()].clone()]
+    if s.at > at || s.at >= s.tabs.len() { s.at = if s.at > 0 { s.at - 1 } else { 0 } }
+    s.tabs[s.at].laid_rev = std.u64.MAX
+}
+
+/// Closes a tab, asking first when it has unsaved changes.
+priv fn ask_close(mut s: EditorState, at: u64) {
+    if s.tabs[at].dirty { s.at = at; s.asking = .Some(at) } else { drop_tab(mut s, at) }
+}
+
+/// Carries on closing the window: quits, or asks about the next unsaved tab.
+priv fn close_window(mut s: EditorState) {
+    s.closing = true
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].dirty { s.at = i; s.asking = .Some(i); return }
+    }
+    s.quit = true
+}
+
+priv fn refresh_found(mut s: EditorState) {
+    find_all(s.tabs[s.at].doc.to_str(), s.query, s.match_case, mut s.found)
+}
+
+priv fn jump_match(mut s: EditorState, forward: bool, from: u64) {
+    if s.found.is_empty() { return }
+    let pick = if forward { s.found[0] } else { s.found[s.found.len() - 1] }
+    if forward { for hit in s.found { if hit >= from { pick = hit; break } } }
+    else { for hit in s.found { if hit < from { pick = hit } else { break } } }
+    s.tabs[s.at].sel = ui.doc.Selection { anchor: pick, caret: pick + s.query.len() }
+}
+
+priv fn read_clip() -> str needs { std.sys.Process } {
+    let command = std.sys.command("wl-paste")
+    command.args = ["-n", "-t", "text"]
     command.timeout_ns = 2000000000
-    let result: Option<std.sys.Output> = try std.sys.Process.run(command)
-    if result.is_none() { s.notice = "Could not copy the selection."; return }
-    if action == "cut" { edit_document(mut s, ui.FieldChange { operation: .Cut, selection: s.selection }) }
+    let .Some(out) = (try std.sys.run_bytes(command, 4194304)).ok() else { return "" }
+    ((try out.stdout.to_str()).ok() ?? "").replace("\r\n", "\n")
+}
+
+priv fn write_clip(text: str) needs { std.sys.Process } {
+    // wl-copy stays running to serve the text, so it must not hold our pipes open.
+    let command = std.sys.command("sh")
+    command.args = ["-c", "exec wl-copy >/dev/null 2>&1"]
+    let .Some(child) = (try std.sys.spawn_stdin(command)).ok() else { return }
+    let bytes = std.bytes.of_str(text)
+    let _ = try child.write_all(bytes.view_of())
+    let _ = try child.close_exit()
+}
+
+priv fn editor_key(mut s: EditorState, key: ui.KeyIn, mods: ui.Mods) {
+    let ctrl = mods.ctrl || mods.cmd
+    let page = std.num.max((text_height(s) / line_height(s.size)).to_u64(), 2) - 1
+    if ctrl {
+        let cmd: Option<EdCmd> = match key {
+            .Char { ch } => match if ch >= 65u32 && ch <= 90u32 { ch + 32u32 } else { ch } {
+                97u32 => .Some(.SelectAll)
+                98u32 => .Some(.Bold)
+                99u32 => .Some(.Copy)
+                100u32 => .Some(.Duplicate)
+                102u32 => .Some(.Find)
+                103u32 => .Some(.GoTo)
+                104u32 => .Some(.Replace)
+                105u32 => .Some(.Italic)
+                108u32 => .Some(.DeleteLine)
+                110u32 => .Some(.New)
+                111u32 => .Some(.Open)
+                115u32 => .Some(if mods.shift { .SaveAs } else { .Save })
+                118u32 => .Some(.Paste)
+                119u32 => .Some(.CloseTab)
+                120u32 => .Some(.Cut)
+                121u32 => .Some(.Redo)
+                122u32 => .Some(if mods.shift { .Redo } else { .Undo })
+                43u32 | 61u32 => .Some(.ZoomIn)
+                45u32 | 95u32 => .Some(.ZoomOut)
+                48u32 => .Some(.ZoomReset)
+                47u32 => .Some(.Comment)
+                _ => .None
+            }
+            .Tab => .Some(if mods.shift { .PreviousTab } else { .NextTab })
+            _ => .None
+        }
+        if cmd is .Some(c) { s.queue.push(.Do { cmd: c }); return }
+    }
+    if move_caret(mut s.tabs[s.at], key, ctrl, mods.shift, page) { return }
+    if key is .Escape && s.bar != .None { s.queue.push(.Do { cmd: .CloseBar }); return }
+    if key is .F { n } { if n == 3u8 { s.queue.push(.Do { cmd: if mods.shift { .FindPrevious } else { .FindNext } }) }; return }
+    s.tabs[s.at].goal = 0
+    edit_key(mut s.tabs[s.at], key, ctrl, mods.shift)
+}
+
+/// Applies a key that changes the text.
+priv fn edit_key(mut t: EditTab, key: ui.KeyIn, ctrl: bool, shift: bool) {
+    let text = t.doc.to_str()
+    match key {
+        .Enter => new_line(mut t)
+        .Space => type_text(mut t, " ")
+        .Tab => {
+            if shift { prefix_lines(mut t, "    ", .Outdent) }
+            else if t.doc.to_str()[t.sel.start()..t.sel.end()].contains("\n") { prefix_lines(mut t, "    ", .Indent) }
+            else {
+                let col = col_of(text, line_start_of(text, t.sel.start()), t.sel.start())
+                let pad = "    "
+                type_text(mut t, pad[0..TAB_COLS - col % TAB_COLS])
+            }
+        }
+        .Backspace => {
+            let a = t.sel.start()
+            if t.sel.is_empty() {
+                a = if ctrl { word_back(text, a) } else { step_back(text, a) }
+                // Inside an indent, one press removes a whole level.
+                let start = line_start_of(text, t.sel.caret)
+                if !ctrl && t.sel.caret > start && text[start..t.sel.caret].trim().is_empty() && text.byte(t.sel.caret - 1) == 32u8 {
+                    a = start + (t.sel.caret - start - 1) / TAB_COLS * TAB_COLS
+                }
+                let end = t.sel.caret
+                let pair = if a + 1 == end && end < text.len() { text[a..end + 1].clone() } else { "" }
+                if t.lang_name != "Plain text" && (pair == "()" || pair == "[]" || pair == "{}" || pair == "\"\"") { t.sel = ui.doc.Selection { anchor: a, caret: end + 1 } }
+            }
+            if a < t.sel.end() { replace_span(mut t, a, t.sel.end(), "") }
+        }
+        .Delete => {
+            let b = if !t.sel.is_empty() { t.sel.end() } else if ctrl { word_on(text, t.sel.caret) } else { step_on(text, t.sel.caret) }
+            if b > t.sel.start() { replace_span(mut t, t.sel.start(), b, "") }
+        }
+        .Escape => t.sel = ui.doc.Selection { anchor: t.sel.caret, caret: t.sel.caret }
+        _ => {}
+    }
+}
+
+priv fn editor_do(mut s: EditorState, cmd: EdCmd, mut focus: ui.Id) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let body = ui.key("app").child("editor").child("page").child("body")
+    let first = ui.key("app").child("editor").child("find-bar").child("first")
+    let at = s.at
+    focus = body
+    match cmd {
+        .New => { s.tabs.push(new_tab()); s.at = s.tabs.len() - 1 }
+        .Open => { picker_show(mut s.picker, .Text, false, "Open a file", s.tabs[at].file, ""); focus = ui.NO_KEY }
+        .Save => save_tab(mut s, at, false)
+        .SaveAs => save_tab(mut s, at, true)
+        .SaveAll => { for i in 0..s.tabs.len() { if s.tabs[i].dirty && !s.tabs[i].file.is_empty() { let _ = write_tab(mut s, i, s.tabs[i].file.clone()) } } }
+        .Undo => history(mut s.tabs[at], false)
+        .Redo => history(mut s.tabs[at], true)
+        .Copy | .Cut => {
+            let a = s.tabs[at].sel.start()
+            let b = s.tabs[at].sel.end()
+            if a == b { return }
+            write_clip(s.tabs[at].doc.to_str()[a..b])
+            if cmd == .Cut { replace_span(mut s.tabs[at], a, b, "") }
+        }
+        .Paste => {
+            let text = read_clip()
+            if !text.is_empty() { replace_span(mut s.tabs[at], s.tabs[at].sel.start(), s.tabs[at].sel.end(), text) }
+        }
+        .SelectAll => s.tabs[at].sel = ui.doc.Selection { anchor: 0, caret: s.tabs[at].doc.len() }
+        .Find | .Replace => {
+            s.bar = if cmd == .Find { .Find } else { .Replace }
+            let a = s.tabs[at].sel.start()
+            let b = s.tabs[at].sel.end()
+            let picked = s.tabs[at].doc.to_str()[a..b].clone()
+            if !picked.is_empty() && !picked.contains("\n") { s.query = picked }
+            refresh_found(mut s)
+            focus = first.child("query")
+        }
+        .FindNext | .FindPrevious if s.bar != .None => {
+            // Enter in the find box steps through matches without leaving it.
+            focus = ui.NO_KEY
+            jump_match(mut s, cmd == .FindNext, if cmd == .FindNext { s.tabs[at].sel.end() } else { s.tabs[at].sel.start() })
+        }
+        .FindNext => jump_match(mut s, true, s.tabs[at].sel.end())
+        .FindPrevious => jump_match(mut s, false, s.tabs[at].sel.start())
+        .ReplaceOne => {
+            let a = s.tabs[at].sel.start()
+            if s.found.contains(a) && s.tabs[at].sel.end() == a + s.query.len() && !s.query.is_empty() {
+                replace_span(mut s.tabs[at], a, a + s.query.len(), s.swap)
+                refresh_found(mut s)
+            }
+            jump_match(mut s, true, s.tabs[at].sel.end())
+            focus = ui.key("app").child("editor").child("find-bar").child("second").child("swap")
+        }
+        .ReplaceAll => {
+            if s.found.is_empty() { return }
+            let text = s.tabs[at].doc.to_str()
+            let out = ""
+            let from: u64 = 0
+            for hit in s.found { out.push(text[from..hit]); out.push(s.swap); from = hit + s.query.len() }
+            out.push(text[from..text.len()])
+            let count = s.found.len()
+            replace_span(mut s.tabs[at], 0, text.len(), out)
+            s.tabs[at].sel = ui.doc.Selection {}
+            refresh_found(mut s)
+            s.notice = "Replaced $count"
+        }
+        .MatchCase => { s.match_case = !s.match_case; refresh_found(mut s); focus = first.child("query") }
+        .GoTo => { s.bar = .GoTo; s.line = ""; focus = first.child("line") }
+        .AcceptGoTo => {
+            let want = std.num.parse_u64(s.line.trim()) ?? 0
+            if want == 0 { return }
+            for r in s.tabs[at].rows { if r.line + 1 == want || r.line + 1 == s.tabs[at].doc.line_count() { s.tabs[at].sel = ui.doc.Selection { anchor: r.start, caret: r.start }; break } }
+            s.bar = .None
+        }
+        .CloseBar => { s.bar = .None; s.found.clear() }
+        .Wrap => { s.wrap = !s.wrap; s.tabs[at].left = 0.0 }
+        .ZoomIn => s.size = std.f32.min(s.size + 1.0, 32.0)
+        .ZoomOut => s.size = std.f32.max(s.size - 1.0, 9.0)
+        .ZoomReset => s.size = 14.0
+        .Duplicate => {
+            let text = s.tabs[at].doc.to_str()
+            let caret = s.tabs[at].sel.caret
+            let a = line_start_of(text, caret)
+            let b = line_end_of(text, caret)
+            let line = text[a..b].clone()
+            replace_span(mut s.tabs[at], b, b, "\n$line")
+            let to = caret + line.len() + 1
+            s.tabs[at].sel = ui.doc.Selection { anchor: to, caret: to }
+        }
+        .DeleteLine => {
+            let text = s.tabs[at].doc.to_str()
+            let a = line_start_of(text, s.tabs[at].sel.start())
+            let b = line_end_of(text, s.tabs[at].sel.end())
+            if b < text.len() { replace_span(mut s.tabs[at], a, b + 1, "") }
+            else { replace_span(mut s.tabs[at], if a > 0 { a - 1 } else { 0 }, b, "") }
+        }
+        .Comment => prefix_lines(mut s.tabs[at], comment_mark(s.tabs[at]), .Comment)
+        .Indent | .Outdent => prefix_lines(mut s.tabs[at], "    ", cmd)
+        .NextTab => s.at = (at + 1) % s.tabs.len()
+        .PreviousTab => s.at = (at + s.tabs.len() - 1) % s.tabs.len()
+        .CloseTab => ask_close(mut s, at)
+        .Bold => wrap_selection(mut s.tabs[at], "**", "**")
+        .Italic => wrap_selection(mut s.tabs[at], "*", "*")
+        .Code => wrap_selection(mut s.tabs[at], "`", "`")
+        .Link => wrap_selection(mut s.tabs[at], "[", "](https://)")
+        .Heading => {
+            let a = line_start_of(s.tabs[at].doc.to_str(), s.tabs[at].sel.caret)
+            let caret = s.tabs[at].sel.caret
+            replace_span(mut s.tabs[at], a, a, "# ")
+            s.tabs[at].sel = ui.doc.Selection { anchor: caret + 2, caret: caret + 2 }
+        }
+        .PromptCancel => { s.asking = .None; s.closing = false }
+        .PromptDiscard => {
+            let .Some(i) = s.asking else { return }
+            s.asking = .None
+            drop_tab(mut s, i)
+            if s.closing && !s.quit { close_window(mut s) }
+        }
+        .PromptSave => {
+            let .Some(i) = s.asking else { return }
+            if s.tabs[i].file.is_empty() { s.asking = .None; save_tab(mut s, i, true); return }
+            if write_tab(mut s, i, s.tabs[i].file.clone()) {
+                s.asking = .None
+                if s.closing { close_window(mut s) } else { drop_tab(mut s, i) }
+            }
+        }
+    }
+    if at != s.at { s.tabs[s.at].laid_rev = std.u64.MAX }
+}
+
+priv fn editor_on(mut s: EditorState, move msg: EdMsg, mut focus: ui.Id) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let follow = true
+    match move msg {
+        .Refocus => follow = false
+        .Do { cmd } => { s.notice = ""; editor_do(mut s, cmd, mut focus) }
+        .Key { key, mods } => { s.notice = ""; editor_key(mut s, key, mods) }
+        .Type { text } => { s.notice = ""; s.tabs[s.at].goal = 0; type_text(mut s.tabs[s.at], text) }
+        .Down { row, col, extend, clicks } => {
+            let hit = hit_byte(s.tabs[s.at], row, col)
+            point_at(mut s.tabs[s.at], hit, extend, clicks)
+            s.dragging = clicks < 2
+            focus = ui.key("app").child("editor").child("page").child("body")
+        }
+        .Release => { s.dragging = false; follow = false }
+        .DragTo { row, col } => {
+            // Moving the mouse without the button held must never select.
+            if !s.dragging { return }
+            let hit = hit_byte(s.tabs[s.at], row, col)
+            s.tabs[s.at].sel = ui.doc.Selection { anchor: s.tabs[s.at].sel.anchor, caret: hit }
+        }
+        .Wheel { dx, dy } => {
+            s.tabs[s.at].top += dy
+            s.tabs[s.at].left += dx
+            follow = false
+        }
+        .Scroll { top } => { s.tabs[s.at].top = top; follow = false }
+        .Tab { at } => { if at >= s.tabs.len() { return }; s.at = at; s.tabs[at].laid_rev = std.u64.MAX; s.notice = ""; focus = ui.key("app").child("editor").child("page").child("body") }
+        .Close { at } => if at < s.tabs.len() { ask_close(mut s, at) }
+        .Query { value } => {
+            s.query = move value
+            refresh_found(mut s)
+            jump_match(mut s, true, s.tabs[s.at].sel.start())
+        }
+        .Swap { value } => s.swap = move value
+        .Line { value } => s.line = move value
+        .Pick { msg } => {
+            let saving = s.picker.saving
+            if picker_on(mut s.picker, move msg) is .Some(path) {
+                if !saving { load_file(mut s, path) }
+                else if write_tab(mut s, s.at, path) && s.closing { close_window(mut s) }
+            } else if !s.picker.open { s.closing = false }
+            if !s.picker.open { focus = ui.key("app").child("editor").child("page").child("body") }
+        }
+    }
+    settle(mut s, follow)
 }
 
 priv fn run_editor(initial: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
-    let state = EditorState { doc: ui.doc.Document.new("", ui.doc.HistoryLimit {}), palette: read_native_palette() }
-    if !initial.is_empty() { editor_open(mut state, initial) }
-    ui.app.run("hemOS Text Editor", 840.0, 590.0, move state, draw_editor,
-        { mut s, move msg, mut cmds =>
-            match move msg {
-                .ToggleFormatting => s.formatting = !s.formatting
-                .TextSize { larger } => {
-                    s.text_size = if larger { std.f32.min(s.text_size + 2.0, 32.0) } else { std.f32.max(s.text_size - 2.0, 10.0) }
+    let palette = read_native_palette()
+    let look = look_of(palette)
+    let win = ui.Window.open(1000.0, 680.0, "hemOS Text Editor", if look.light { .Light } else { .Dark }, .Standard)
+    if !win.is_open() { return 2u8 }
+    defer win.close()
+    let _ = win.font(CODE_FACE, "monospace", 0u8)
+    let state = EditorState { palette, tabs: [new_tab()] }
+    let wide = win.measure_text("MMMMMMMMMM", 100.0, 0u8, "monospace")
+    if wide > 100.0 { state.cell = wide / 1000.0 }
+    if !initial.is_empty() { load_file(mut state, initial) }
+    settle(mut state, false)
+    let scene = ui.Scene.open<EdMsg>(2048, 1000.0, 680.0)
+    // The page has the keyboard from the start.
+    state.focus = ui.key("app").child("editor").child("page").child("body")
+    scene.later.push(ui.engine.Later<EdMsg> { due_ns: 0, msg: .Refocus })
+    let text = ui.OutlineText {}
+    let events = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let moving = false
+    while !scene.quit {
+        let size = scene.vp()
+        if size.w != state.view_w || size.h != state.view_h {
+            state.view_w = size.w
+            state.view_h = size.h
+            settle(mut state, false)
+            scene.invalidate()
+        }
+        let frame = scene.step_host_with(state, mut win, draw_editor)
+        show_frame(mut win, mut scene, frame, mut moving)
+        let alive = win.poll_inputs_with(1000, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_editor,
+            { mut s, move msg, move cmds =>
+                let c = move cmds
+                if msg is .Refocus { if s.focus != ui.NO_KEY { c.focus(s.focus) }; s.focus = ui.NO_KEY }
+                else {
+                    let _ = try s.queue.insert(0, move msg)
                 }
-                .Format { prefix, suffix } => {
-                    let selection = s.selection
-                    let document = s.doc.to_str()
-                    let contents = document[selection.start()..selection.end()]
-                    let text = "$prefix$contents$suffix"
-                    edit_document(mut s, ui.FieldChange { operation: .Type, selection, text })
-                    if selection.is_empty() {
-                        let caret = selection.caret + prefix.len()
-                        s.selection = ui.doc.Selection { anchor: caret, caret }
-                    }
-                    cmds.focus(ui.key("editor").child("body"))
-                }
-                .Edit { change } => edit_document(mut s, change)
-                .MoveCaret { direction, extend } => move_editor_caret(mut s, direction, extend)
-                .SelectAll => s.selection = ui.doc.Selection { anchor: 0, caret: s.doc.len() }
-                .Clipboard { action } => editor_clipboard(mut s, action)
-                .Path { value } => s.path = move value
-                .Query { value } => s.query = move value
-                .Open => { s.path = ""; s.action = "open" }
-                .SaveAs => { s.path = s.file.clone(); s.action = "save" }
-                .Save => {
-                    if s.file.is_empty() { s.path = ""; s.action = "save" }
-                    else { editor_save(mut s, s.file.clone()) }
-                }
-                .New => {
-                    if !std.bytes.eq(s.doc.text(), s.saved) { s.action = "new" }
-                    else {
-                        s.doc = ui.doc.Document.new("", ui.doc.HistoryLimit {})
-                        s.selection = ui.doc.Selection {}
-                        s.file = ""; s.saved = ""; s.notice = ""; s.action = ""
-                    }
-                }
-                .Find => s.action = "find"
-                .Cancel => {
-                    if !s.action.is_empty() { s.action = "" }
-                    else if std.bytes.eq(s.doc.text(), s.saved) { cmds.quit() }
-                    else { s.notice = "Save your changes before closing." }
-                }
-                .Undo => edit_document(mut s, ui.FieldChange { operation: .Undo, selection: s.selection })
-                .Redo => edit_document(mut s, ui.FieldChange { operation: .Redo, selection: s.selection })
-                .Confirm => {
-                    if s.action == "open" { editor_open(mut s, s.path.trim()) }
-                    if s.action == "save" { editor_save(mut s, s.path.trim()) }
-                    if s.action == "new" {
-                        s.doc = ui.doc.Document.new("", ui.doc.HistoryLimit {})
-                        s.selection = ui.doc.Selection {}
-                        s.file = ""; s.saved = ""; s.notice = ""; s.action = ""
-                    }
-                    if s.action == "find" && !s.query.is_empty() {
-                        let text = s.doc.to_str()
-                        let found = (try text.find_from(s.query, s.selection.end())).ok()
-                        let match_at = if found.is_some() { found } else { (try text.find(s.query)).ok() }
-                        if match_at is .Some(at) {
-                            s.selection = ui.doc.Selection { anchor: at, caret: at + s.query.len() }
-                            s.notice = "Match selected."
-                        } else { s.notice = "No match." }
-                    }
-                }
-            }
-        })
+                c
+            })
+        let changed = !state.queue.is_empty()
+        while (try state.queue.pop()).ok() is .Some(next) {
+            let focus = ui.NO_KEY
+            editor_on(mut state, move next, mut focus)
+            if focus != ui.NO_KEY { state.focus = focus }
+        }
+        if changed && state.picker.open { state.focus = ui.key("app").child("sheet").child("card").child("foot").child("name") }
+        if changed && state.focus != ui.NO_KEY { scene.later.push(ui.engine.Later<EdMsg> { due_ns: 0, msg: .Refocus }) }
+        if state.quit { break }
+        if changed { scene.invalidate() }
+        if !alive {
+            close_window(mut state)
+            if state.quit { break }
+            settle(mut state, false)
+            scene.quit = false
+            scene.invalidate()
+        }
+    }
+    0u8
+}
+
+priv fn test_tab(text: str, lang: str) -> EditTab {
+    let t = new_tab()
+    t.doc = ui.doc.Document.new(text.clone(), ui.doc.HistoryLimit {})
+    t.saved = text.clone()
+    let (kind, name) = language_of(lang)
+    t.lang = kind
+    t.lang_name = name
+    t
 }
 
 test "Editor inserts a newline and undoes a multiline replacement" {
-    let state = EditorState {
-        doc: ui.doc.Document.new("alpha beta", ui.doc.HistoryLimit {})
-        palette: native_palette("obsidian")
-    }
-    let split = ui.doc.Selection { anchor: 5, caret: 6 }
-    edit_document(mut state, ui.FieldChange { operation: .Type, selection: split, text: "\n" })
-    assert(std.bytes.eq(state.doc.text(), "alpha\nbeta"))
-    assert(state.selection.caret == 6)
-    edit_document(mut state, ui.FieldChange { operation: .Undo, selection: state.selection })
-    assert(std.bytes.eq(state.doc.text(), "alpha beta"))
-    edit_document(mut state, ui.FieldChange { operation: .Redo, selection: state.selection })
-    assert(state.doc.line_count() == 2)
+    let t = test_tab("alpha beta", "a.txt")
+    t.sel = ui.doc.Selection { anchor: 5, caret: 6 }
+    new_line(mut t)
+    assert(std.bytes.eq(t.doc.text(), "alpha\nbeta"))
+    assert(t.sel.caret == 6)
+    history(mut t, false)
+    assert(std.bytes.eq(t.doc.text(), "alpha beta"))
+    history(mut t, true)
+    assert(t.doc.line_count() == 2)
+}
+
+test "Editor keeps indentation and opens a block between braces" {
+    let t = test_tab("    if x {}", "a.c")
+    t.sel = ui.doc.Selection { anchor: 10, caret: 10 }
+    new_line(mut t)
+    assert(std.bytes.eq(t.doc.text(), "    if x {\n        \n    }"))
+    assert(t.sel.caret == 19)
+}
+
+test "Editor wraps long lines at spaces and maps clicks to characters" {
+    let t = test_tab("one two three\nfour", "a.txt")
+    let found: Vec<u64> = []
+    lay_out(mut t, 8, "o", false, mut found)
+    assert(t.rows.len() == 3)
+    assert(t.rows[1].start == 8 && !t.rows[1].first)
+    assert(t.rows[2].line == 1)
+    assert(found.len() == 3)
+    assert(hit_byte(t, 1.5, 2.0) == 10)
+    assert(hit_byte(t, 9.0, 99.0) == t.doc.len())
+}
+
+test "Editor toggles comments on every selected line" {
+    let t = test_tab("a\n  b\nc", "a.py")
+    t.sel = ui.doc.Selection { anchor: 0, caret: 5 }
+    prefix_lines(mut t, "# ", .Comment)
+    assert(std.bytes.eq(t.doc.text(), "# a\n  # b\nc"))
+    prefix_lines(mut t, "# ", .Comment)
+    assert(std.bytes.eq(t.doc.text(), "a\n  b\nc"))
+}
+
+test "Editor moves over tabs, wide characters and words" {
+    let t = test_tab("\té日 word", "a.txt")
+    let found: Vec<u64> = []
+    lay_out(mut t, 0, "", false, mut found)
+    assert(col_of(t.doc.text(), 0, 6) == 7)
+    let _ = move_caret(mut t, .Right, false, false, 10)
+    let _ = move_caret(mut t, .Right, false, false, 10)
+    assert(t.sel.caret == 3)
+    let _ = move_caret(mut t, .End, false, true, 10)
+    assert(t.sel.anchor == 3 && t.sel.caret == 11)
+}
+
+test "Editor asks before closing unsaved tabs" {
+    let s = EditorState { palette: native_palette("obsidian"), tabs: [test_tab("a", "a.txt"), test_tab("b", "b.txt")] }
+    s.tabs[1].dirty = true
+    close_window(mut s)
+    assert(!s.quit && s.asking == .Some(1))
+    s.asking = .None
+    drop_tab(mut s, 1)
+    close_window(mut s)
+    assert(s.quit)
 }

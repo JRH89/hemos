@@ -1,0 +1,374 @@
+/// Picture edits as a list that can be replayed on a preview or on the full-size original.
+namespace hemos_gui
+
+/// Colour settings, each from -1 to 1 (`fade`, `sepia` and `mono` from 0).
+@derive(Copy, Eq)
+priv struct Tone {
+    bright: f32 = 0.0
+    contrast: f32 = 0.0
+    color: f32 = 0.0
+    warm: f32 = 0.0
+    shadows: f32 = 0.0
+    lights: f32 = 0.0
+    fade: f32 = 0.0
+    sepia: f32 = 0.0
+}
+
+@derive(Copy, Eq)
+priv enum MarkKind { Pen, Arrow, Box, Blur }
+
+/// Positions are fractions of the picture as it was when the edit was made.
+@derive(Eq)
+priv enum PicOp {
+    Right
+    Left
+    FlipH
+    FlipV
+    Crop { x: f32, y: f32, w: f32, h: f32 }
+    Mark { kind: MarkKind, xs: Vec<f32>, ys: Vec<f32>, rgb: u32, width: f32 }
+}
+
+@derive(Eq)
+priv struct Edits {
+    tone: Tone = Tone {}
+    filter: u64 = 0
+    ops: Vec<PicOp> = []
+}
+
+priv const FILTERS: [(str, Tone); 9] = [
+    ("Original", Tone {}),
+    ("Vivid", Tone { contrast: 0.14, color: 0.4 }),
+    ("Warm", Tone { warm: 0.45, color: 0.1, bright: 0.04 }),
+    ("Cool", Tone { warm: -0.45, contrast: 0.05 }),
+    ("Fade", Tone { fade: 0.7, color: -0.25 }),
+    ("Mono", Tone { color: -1.0 }),
+    ("Noir", Tone { color: -1.0, contrast: 0.5, shadows: -0.35 }),
+    ("Sepia", Tone { color: -1.0, sepia: 0.9, fade: 0.15 }),
+    ("Drama", Tone { contrast: 0.45, color: -0.2, shadows: 0.3, lights: -0.3 }),
+]
+
+priv fn with_filter(t: Tone, filter: u64) -> Tone {
+    let f = FILTERS[filter].1
+    Tone {
+        bright: t.bright + f.bright, contrast: t.contrast + f.contrast, color: std.f32.max(-1.0, t.color + f.color)
+        warm: t.warm + f.warm, shadows: t.shadows + f.shadows, lights: t.lights + f.lights, fade: t.fade + f.fade, sepia: f.sepia
+    }
+}
+
+priv fn to_byte(x: f32) -> u8 { std.f32.max(0.0, std.f32.min(255.0, x + 0.5)).to_u8() }
+
+/// The result for each input level of a channel; `warm` is signed for this channel.
+priv fn tone_curve(t: Tone, warm: f32) -> Vec<f32> {
+    let out = Vec.with_capacity<f32>(256)
+    for i in 0..256 {
+        let x = i.to_f32() / 255.0
+        let low = 1.0 - x
+        x += t.shadows * low * low * x * 2.0 + t.lights * x * x * low * 2.0
+        x += t.bright * 0.35 + warm * 0.13
+        x = (x - 0.5) * (1.0 + t.contrast * (if t.contrast > 0.0 { 1.2 } else { 0.75 })) + 0.5
+        x = x * (1.0 - t.fade * 0.22) + t.fade * 0.12
+        out.push(std.f32.max(0.0, std.f32.min(1.0, x)) * 255.0)
+    }
+    out
+}
+
+priv fn toned(p: image.Image, t: Tone) -> image.Image {
+    let out = p.pixels.clone()
+    if t == (Tone {}) { return image.Image { w: p.w, h: p.h, pixels: out } }
+    let red = tone_curve(t, t.warm)
+    let green = tone_curve(t, t.warm * 0.12)
+    let blue = tone_curve(t, -t.warm)
+    let keep = 1.0 + t.color
+    let flat = t.color == 0.0 && t.sepia == 0.0
+    let i: u64 = 0
+    let n = out.len()
+    while i + 3 < n {
+        let r = red[out[i].to_u64()]
+        let g = green[out[i + 1].to_u64()]
+        let b = blue[out[i + 2].to_u64()]
+        if !flat {
+            let y = r * 0.299 + g * 0.587 + b * 0.114
+            r = y + (r - y) * keep + t.sepia * y * 0.18
+            g = y + (g - y) * keep + t.sepia * y * 0.02
+            b = y + (b - y) * keep - t.sepia * y * 0.24
+        }
+        out[i] = to_byte(r)
+        out[i + 1] = to_byte(g)
+        out[i + 2] = to_byte(b)
+        i += 4
+    }
+    image.Image { w: p.w, h: p.h, pixels: out }
+}
+
+/// Turns or mirrors a picture.
+priv fn turned(p: image.Image, op: PicOp) -> image.Image {
+    let w = p.w.to_u64()
+    let h = p.h.to_u64()
+    let sideways = op is .Right || op is .Left
+    let (ow, oh) = if sideways { (h, w) } else { (w, h) }
+    let out = Vec.with_capacity<u8>(w * h * 4)
+    for y in 0..oh {
+        for x in 0..ow {
+            let (sx, sy) = match op {
+                .Right => (y, h - 1 - x)
+                .Left => (w - 1 - y, x)
+                .FlipH => (w - 1 - x, y)
+                _ => (x, h - 1 - y)
+            }
+            let at = (sy * w + sx) * 4
+            out.push(p.pixels[at])
+            out.push(p.pixels[at + 1])
+            out.push(p.pixels[at + 2])
+            out.push(p.pixels[at + 3])
+        }
+    }
+    image.Image { w: ow.to_u32(), h: oh.to_u32(), pixels: out }
+}
+
+priv fn crop_rect(w: u32, h: u32, x: f32, y: f32, cw: f32, ch: f32) -> image.Rect {
+    let fw = w.to_f32()
+    let fh = h.to_f32()
+    let left = std.num.min(std.f32.round(x * fw).to_u32(), w - 1)
+    let top = std.num.min(std.f32.round(y * fh).to_u32(), h - 1)
+    image.Rect {
+        x: left, y: top
+        w: std.num.clamp(std.f32.round(cw * fw).to_u32(), 1u32, w - left)
+        h: std.num.clamp(std.f32.round(ch * fh).to_u32(), 1u32, h - top)
+    }
+}
+
+/// The size a picture has after `ops`.
+priv fn edited_size(w: u32, h: u32, ops: Vec<PicOp>) -> (u32, u32) {
+    let ow = w
+    let oh = h
+    for op in ops {
+        match op {
+            .Right | .Left => { let was = ow; ow = oh; oh = was }
+            .Crop { x, y, w: cw, h: ch } => { let r = crop_rect(ow, oh, x, y, cw, ch); ow = r.w; oh = r.h }
+            _ => {}
+        }
+    }
+    (ow, oh)
+}
+
+/// Draws a round-ended line with soft edges.
+priv fn stamp_line(mut p: image.Image, x0: f32, y0: f32, x1: f32, y1: f32, radius: f32, rgb: u32) {
+    let w = p.w.to_f32()
+    let h = p.h.to_f32()
+    let pad = radius + 1.5
+    let left = std.f32.max(0.0, std.f32.min(x0, x1) - pad).to_u64()
+    let top = std.f32.max(0.0, std.f32.min(y0, y1) - pad).to_u64()
+    let right = std.f32.max(0.0, std.f32.min(w, std.f32.max(x0, x1) + pad)).to_u64()
+    let bottom = std.f32.max(0.0, std.f32.min(h, std.f32.max(y0, y1) + pad)).to_u64()
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let len = dx * dx + dy * dy
+    let r = ((rgb >> 16u32) & 255u32).to_f32()
+    let g = ((rgb >> 8u32) & 255u32).to_f32()
+    let b = (rgb & 255u32).to_f32()
+    for y in top..bottom {
+        for x in left..right {
+            let px = x.to_f32() + 0.5 - x0
+            let py = y.to_f32() + 0.5 - y0
+            let t = if len > 0.0 { std.f32.max(0.0, std.f32.min(1.0, (px * dx + py * dy) / len)) } else { 0.0 }
+            let ex = px - dx * t
+            let ey = py - dy * t
+            let cover = std.f32.max(0.0, std.f32.min(1.0, radius + 0.5 - std.f32.sqrt(ex * ex + ey * ey)))
+            if cover > 0.0 {
+                let at = (y * p.w.to_u64() + x) * 4
+                p.pixels[at] = to_byte(p.pixels[at].to_f32() * (1.0 - cover) + r * cover)
+                p.pixels[at + 1] = to_byte(p.pixels[at + 1].to_f32() * (1.0 - cover) + g * cover)
+                p.pixels[at + 2] = to_byte(p.pixels[at + 2].to_f32() * (1.0 - cover) + b * cover)
+                p.pixels[at + 3] = to_byte(std.f32.max(p.pixels[at + 3].to_f32(), cover * 255.0))
+            }
+        }
+    }
+}
+
+/// Replaces an area with large flat squares, so what was there can't be read.
+priv fn pixelate(mut p: image.Image, left: f32, top: f32, right: f32, bottom: f32) {
+    let w = p.w.to_u64()
+    let cell = std.num.max((std.num.max(p.w, p.h) / 60u32).to_u64(), 6)
+    let x0 = std.f32.max(0.0, left).to_u64()
+    let y0 = std.f32.max(0.0, top).to_u64()
+    let x1 = std.num.min(std.f32.max(0.0, right).to_u64() + 1, w)
+    let y1 = std.num.min(std.f32.max(0.0, bottom).to_u64() + 1, p.h.to_u64())
+    let y = y0
+    while y < y1 {
+        let yb = std.num.min(y + cell, y1)
+        let x = x0
+        while x < x1 {
+            let xb = std.num.min(x + cell, x1)
+            let sum: [u64; 3] = [0u64; 3]
+            for cy in y..yb { for cx in x..xb { for c in 0..3 { sum[c] += p.pixels[(cy * w + cx) * 4 + c].to_u64() } } }
+            let n = (yb - y) * (xb - x)
+            for cy in y..yb { for cx in x..xb { for c in 0..3 { p.pixels[(cy * w + cx) * 4 + c] = (sum[c] / n).to_u8() } } }
+            x = xb
+        }
+        y = yb
+    }
+}
+
+/// Draws one mark, starting at its point `from`.
+priv fn draw_mark(mut p: image.Image, kind: MarkKind, xs: Vec<f32>, ys: Vec<f32>, rgb: u32, width: f32, from: u64) {
+    let n = xs.len()
+    if n == 0 { return }
+    let w = p.w.to_f32()
+    let h = p.h.to_f32()
+    let radius = std.f32.max(0.6, width * std.f32.max(w, h) * 0.5)
+    let ax = xs[0] * w
+    let ay = ys[0] * h
+    let bx = xs[n - 1] * w
+    let by = ys[n - 1] * h
+    match kind {
+        .Pen => {
+            if n == 1 { stamp_line(mut p, ax, ay, ax, ay, radius, rgb) }
+            for i in std.num.max(from, 1)..n { stamp_line(mut p, xs[i - 1] * w, ys[i - 1] * h, xs[i] * w, ys[i] * h, radius, rgb) }
+        }
+        .Box => {
+            stamp_line(mut p, ax, ay, bx, ay, radius, rgb)
+            stamp_line(mut p, bx, ay, bx, by, radius, rgb)
+            stamp_line(mut p, bx, by, ax, by, radius, rgb)
+            stamp_line(mut p, ax, by, ax, ay, radius, rgb)
+        }
+        .Arrow => {
+            let dx = bx - ax
+            let dy = by - ay
+            let len = std.f32.sqrt(dx * dx + dy * dy)
+            if len < 1.0 { return }
+            stamp_line(mut p, ax, ay, bx, by, radius, rgb)
+            let head = std.f32.min(radius * 7.0, len * 0.6)
+            let ux = dx / len * head
+            let uy = dy / len * head
+            stamp_line(mut p, bx, by, bx - ux * 0.85 - uy * 0.55, by - uy * 0.85 + ux * 0.55, radius, rgb)
+            stamp_line(mut p, bx, by, bx - ux * 0.85 + uy * 0.55, by - uy * 0.85 - ux * 0.55, radius, rgb)
+        }
+        .Blur => pixelate(mut p, std.f32.min(ax, bx), std.f32.min(ay, by), std.f32.max(ax, bx), std.f32.max(ay, by))
+    }
+}
+
+/// Replays every geometry edit and mark, in order, on an already toned picture.
+priv fn replay(move p: image.Image, ops: Vec<PicOp>) -> image.Image {
+    let cur = move p
+    for op in ops {
+        match op {
+            .Crop { x, y, w, h } => {
+                let next = (try image.crop(cur, crop_rect(cur.w, cur.h, x, y, w, h))).ok()
+                if next is .Some(cut) { cur = cut }
+            }
+            .Mark { kind, xs, ys, rgb, width } => draw_mark(mut cur, kind, xs, ys, rgb, width, 0)
+            _ => cur = turned(cur, op)
+        }
+    }
+    cur
+}
+
+/// A copy no larger than `side` on either edge.
+priv fn shrunk(p: image.Image, side: u32) -> image.Image {
+    let most = std.num.max(p.w, p.h)
+    if most > side {
+        let w = std.num.max((p.w.to_u64() * side.to_u64() / most.to_u64()).to_u32(), 1u32)
+        let h = std.num.max((p.h.to_u64() * side.to_u64() / most.to_u64()).to_u32(), 1u32)
+        if (try image.resize(p, w, h)).ok() is .Some(small) { return small }
+    }
+    image.Image { w: p.w, h: p.h, pixels: p.pixels.clone() }
+}
+
+priv fn exif_short(b: [u8], little: bool, i: u64) -> u64 {
+    if i + 2 > b.len() { return 0 }
+    if little { b[i + 1].to_u64() * 256 + b[i].to_u64() } else { b[i].to_u64() * 256 + b[i + 1].to_u64() }
+}
+
+/// How a JPEG says it must be turned to stand upright: 1 (as stored) to 8.
+priv fn jpeg_orientation(b: [u8]) -> u64 {
+    if b.len() < 4 || b[0] != 255u8 || b[1] != 216u8 { return 1 }
+    let at: u64 = 2
+    while at + 4 <= b.len() && b[at] == 255u8 {
+        let size = b[at + 2].to_u64() * 256 + b[at + 3].to_u64()
+        if b[at + 1] == 218u8 || size < 2 { return 1 }
+        // APP1 holding "Exif", then a TIFF header.
+        if b[at + 1] == 225u8 && at + 18 <= b.len() && b[at + 4] == 69u8 && b[at + 5] == 120u8 {
+            let base = at + 10
+            let little = b[base] == 73u8
+            let dir = base + (if little { exif_short(b, little, base + 4) } else { exif_short(b, little, base + 6) })
+            let count = std.num.min(exif_short(b, little, dir), 64)
+            for i in 0..count {
+                let entry = dir + 2 + i * 12
+                if exif_short(b, little, entry) == 274 {
+                    let turn = exif_short(b, little, entry + 8)
+                    return if turn >= 1 && turn <= 8 { turn } else { 1 }
+                }
+            }
+            return 1
+        }
+        at += size + 2
+    }
+    1
+}
+
+priv fn upright(move p: image.Image, turn: u64) -> image.Image {
+    match turn {
+        2 => turned(p, .FlipH)
+        3 => turned(turned(p, .Right), .Right)
+        4 => turned(p, .FlipV)
+        5 => turned(turned(p, .Right), .FlipH)
+        6 => turned(p, .Right)
+        7 => turned(turned(p, .Left), .FlipH)
+        8 => turned(p, .Left)
+        _ => p
+    }
+}
+
+/// Reads a picture of any supported kind, turned upright.
+priv fn read_picture(file: str) -> Option<image.Image> needs { std.sys.Fs } {
+    let bytes = (try std.sys.Fs.read_regular_bounded(file, 67108864)).ok()?
+    let p = (try image.decode(bytes.view_of(), image.Caps { max_pixels: 67108864 })).ok()?
+    .Some(upright(move p, jpeg_orientation(bytes.view_of())))
+}
+
+/// A small picture for a thumbnail, reading large JPEGs at reduced size.
+priv fn read_thumbnail(file: str, side: u32) -> Option<image.Image> needs { std.sys.Fs } {
+    let bytes = (try std.sys.Fs.read_regular_bounded(file, 33554432)).ok()?
+    let caps = image.Caps { max_pixels: 33554432 }
+    let n = std.text.ascii_lower_str(file)
+    let quick: Option<image.Image> = if n.ends_with(".jpg") || n.ends_with(".jpeg") { (try image.jpeg_decode(bytes.view_of(), caps, 2u32)).ok() } else { .None }
+    let p = if quick is .Some(q) && std.num.max(q.w, q.h) >= side { q } else { (try image.decode(bytes.view_of(), caps)).ok()? }
+    .Some(upright(shrunk(p, side), jpeg_orientation(bytes.view_of())))
+}
+
+priv fn test_picture() -> image.Image {
+    // Two by one: red then blue.
+    image.Image { w: 2u32, h: 1u32, pixels: [255u8, 0u8, 0u8, 255u8, 0u8, 0u8, 255u8, 255u8] }
+}
+
+test "Pictures turn, mirror and crop in order" {
+    let p = replay(test_picture(), [.Right])
+    assert(p.w == 1u32 && p.h == 2u32 && p.pixels[0] == 255u8)
+    let back = replay(test_picture(), [.Right, .Left])
+    assert(back.pixels == test_picture().pixels)
+    let cut = replay(test_picture(), [.FlipH, .Crop { x: 0.0, y: 0.0, w: 0.5, h: 1.0 }])
+    assert(cut.w == 1u32 && cut.pixels[2] == 255u8)
+    assert(edited_size(400u32, 200u32, [.Left, .Crop { x: 0.0, y: 0.5, w: 1.0, h: 0.5 }]) == (200u32, 200u32))
+}
+
+test "Picture colours leave an unedited picture exact and remove colour fully" {
+    assert(toned(test_picture(), Tone {}).pixels == test_picture().pixels)
+    let gray = toned(test_picture(), Tone { color: -1.0 })
+    assert(gray.pixels[0] == gray.pixels[1] && gray.pixels[1] == gray.pixels[2] && gray.pixels[3] == 255u8)
+}
+
+test "Picture blur hides the detail under it" {
+    let p = image.Image { w: 12u32, h: 12u32, pixels: Vec.filled(576, 0u8) }
+    for i in 0..144 { if i % 2 == 0 { p.pixels[i * 4] = 200u8 } }
+    draw_mark(mut p, .Blur, [0.0, 1.0], [0.0, 1.0], 0u32, 0.01, 0)
+    assert(p.pixels[0] == 100u8 && p.pixels[4] == 100u8)
+}
+
+test "JPEG orientation is read in both byte orders" {
+    let little: Vec<u8> = [255u8, 216u8, 255u8, 225u8, 0u8, 34u8, 69u8, 120u8, 105u8, 102u8, 0u8, 0u8, 73u8, 73u8, 42u8, 0u8, 8u8, 0u8, 0u8, 0u8, 1u8, 0u8, 18u8, 1u8, 3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 6u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    assert(jpeg_orientation(little.view_of()) == 6)
+    let big: Vec<u8> = [255u8, 216u8, 255u8, 225u8, 0u8, 34u8, 69u8, 120u8, 105u8, 102u8, 0u8, 0u8, 77u8, 77u8, 0u8, 42u8, 0u8, 0u8, 0u8, 8u8, 0u8, 1u8, 1u8, 18u8, 0u8, 3u8, 0u8, 0u8, 0u8, 1u8, 0u8, 8u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    assert(jpeg_orientation(big.view_of()) == 8)
+    let none: Vec<u8> = [255u8, 216u8, 255u8, 218u8]
+    assert(jpeg_orientation(none.view_of()) == 1)
+}

@@ -29,6 +29,7 @@
 #include <wlr/types/wlr_primary_selection_v1.h>
 #include <wlr/types/wlr_scene.h>
 #include <wlr/types/wlr_screencopy_v1.h>
+#include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_viewporter.h>
@@ -1278,6 +1279,8 @@ int main(int argc, char **argv) {
     wlr_viewporter_create(desktop.display);
     wlr_screencopy_manager_v1_create(desktop.display);
     desktop.layout = wlr_output_layout_create(desktop.display);
+    // Screenshot tools read each display's size and place from xdg-output.
+    wlr_xdg_output_manager_v1_create(desktop.display, desktop.layout);
     desktop.scene = wlr_scene_create();
     desktop.scene_layout = wlr_scene_attach_output_layout(desktop.scene, desktop.layout);
     desktop.layers[0] = wlr_scene_tree_create(&desktop.scene->tree);
@@ -1358,6 +1361,16 @@ int main(int argc, char **argv) {
     unlink(desktop.workspace_path);
     unlink(desktop.display_path);
     wl_display_destroy_clients(desktop.display);
+    // wlroots aborts when an object is destroyed while something still listens to it.
+    struct wl_listener *listeners[] = {
+        &desktop.new_output, &desktop.new_input, &desktop.new_view, &desktop.new_popup,
+        &desktop.new_panel, &desktop.decoration, &desktop.motion, &desktop.absolute,
+        &desktop.button, &desktop.axis, &desktop.frame, &desktop.selection, &desktop.primary,
+        &desktop.cursor_request, &desktop.cursor_shape,
+    };
+    for (size_t i = 0; i < sizeof(listeners) / sizeof(listeners[0]); ++i) {
+        wl_list_remove(&listeners[i]->link);
+    }
     wlr_backend_destroy(backend);
     wlr_scene_node_destroy(&desktop.scene->tree.node);
     if (desktop.wallpaper) {

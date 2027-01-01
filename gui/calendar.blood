@@ -1,7 +1,7 @@
 namespace hemos_gui
 
 @derive(Eq)
-priv enum CalendarMsg { Previous, Next, Today, Select { day: u64 }, Draft { value: str }, Add, Toggle { index: u64 }, Quit }
+priv enum CalendarMsg { Previous, Next, Today, Select { day: u64 }, Draft { value: str }, Add, Toggle { index: u64 }, Remove { index: u64 }, Step { by: i64 }, Quit }
 
 priv struct CalendarState {
     palette: hemos.ThemePalette
@@ -15,6 +15,8 @@ priv struct CalendarState {
     tasks: Vec<str> = []
     directory: str = ""
     notice: str = ""
+    /// Days of this month with unfinished tasks.
+    busy: Vec<u64> = []
 }
 
 priv fn load_month(mut s: CalendarState, relative: str) needs { std.sys.Process } {
@@ -38,60 +40,100 @@ priv fn load_month(mut s: CalendarState, relative: str) needs { std.sys.Process 
 }
 
 priv fn draw_calendar(s: CalendarState, mut v: ui.View<CalendarMsg>) {
-    let surface = desk_surface(mut v, s.palette)
-    let button = desk_button(mut v, s.palette)
-    let text = v.style(ui.Style { color: .Some(theme_color(s.palette.text)), font: ui.Font { size_pt: 14.0 } })
-    let muted = v.style(ui.Style { color: .Some(theme_color(s.palette.muted)), font: ui.Font { size_pt: 12.0 } })
-    let accent = v.style(ui.Style { color: .Some(theme_color(s.palette.accent)), font: ui.Font { size_pt: 16.0 } })
-    let names: Vec<str> = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-    v.col("calendar", ui.Box { style: surface, w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
-        v.row("navigation", ui.Box { w: .Fill, gap: 9.0, align: .Center }) { mut v =>
-            v.button_styled("previous", "‹", button, .Previous)
-            v.button_styled("next", "›", button, .Next)
-            v.text("month", s.title, accent)
-            v.button_styled("today", "Today", button, .Today)
-        }
-        v.row("weekdays", ui.Box { w: .Fill }) { mut v =>
-            for col in 0..7 {
-                v.row("weekday-$col", ui.Box { w: .Fill, justify: .Center }) { mut v =>
-                    v.text("label", names[col], muted)
-                }
+    let k = look_of(s.palette)
+    let root = page_style(mut v, k, 0.0)
+    let left = v.style(ui.Style { pad: ui.Insets { left: 22.0, top: 18.0, right: 22.0, bottom: 16.0 } })
+    let pane = v.style(ui.Style { bg: .Some(k.surface), pad: ui.Insets { left: 18.0, top: 20.0, right: 14.0, bottom: 16.0 } })
+    let edge = v.style(ui.Style { bg: .Some(k.border) })
+    let title = ink_style(mut v, k.text, 19.0, ui.FACE_SEMIBOLD)
+    let note = ink_style(mut v, k.muted, 12.0, ui.FACE_MEDIUM)
+    let names: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    v.row("calendar", ui.Box { style: root, w: .Fill, h: .Fill }) { mut v =>
+        v.col("month", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: left }) { mut v =>
+            v.row("navigation", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 4.0, align: .Center }) { mut v =>
+                v.text("month", s.title, title)
+                v.space()
+                push(mut v, k, "today", "", "Today", .Plain, .Today)
+                tool(mut v, k, "previous", "left", "Previous month", false, true, .Previous, .BelowLeft)
+                tool(mut v, k, "next", "right", "Next month", false, true, .Next, .BelowLeft)
             }
-        }
-        for row in 0..6 {
-            v.row("week-$row", ui.Box { w: .Fill, h: .Fixed(49.0) }) { mut v =>
-                for col in 0..7 {
-                    let slot = row * 7 + col
-                    let day = if slot < s.first { 0 } else { slot - s.first + 1 }
-                    let label = if day == 0 || day > s.days { "" } else { "$day" }
-                    v.row("date-$col", ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }) { mut v =>
-                        if !label.is_empty() {
-                            v.button_styled("number", label, if day == s.selected { accent } else { button }, .Select { day })
+            v.row("weekdays", ui.Box { w: .Fill, h: .Fixed(26.0), align: .Center }) { mut v =>
+                for col in 0..7 { v.row_at("weekday", col, ui.Box { w: .Fill, justify: .Center }) { mut v => v.text("label", names[col], note) } }
+            }
+            for row in 0..6 {
+                v.row_at("week", row, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    for col in 0..7 {
+                        let slot = row * 7 + col
+                        let day = if slot < s.first { 0 } else { slot - s.first + 1 }
+                        v.row_at("date", col, ui.Box { w: .Fill, h: .Fill, justify: .Center, align: .Center }) { mut v =>
+                            if day > 0 && day <= s.days { draw_day(s, k, day, col > 4, mut v) }
                         }
                     }
                 }
             }
         }
-        v.text("agenda", "Tasks for ${s.month}-${s.selected}", text)
-        v.row("task-entry", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-            v.field("draft", "New task", s.draft, ui.FieldSpec {}, { move value => .Draft { value: move value } })
-            v.button_styled("add", "Add", button, .Add)
-        }
-        v.scroll("tasks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.col("list", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                if s.tasks.is_empty() { v.text("empty", "No tasks for this day", muted) }
-                for i in 0..s.tasks.len() {
-                    let row = s.tasks[i]
-                    let mark = if row.starts_with("1 ") { "✓" } else { "○" }
-                    v.button_box("task-$i", "$mark ${row[2..row.len()]}", .Fill, .Hug, button, .Toggle { index: i })
+        v.col("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge }) { mut v => v.decorative() }
+        v.col("agenda", ui.Box { w: .Fixed(290.0), h: .Fill, gap: 12.0, style: pane }) { mut v =>
+            let long: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+            v.col("day", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                v.text("weekday", if s.today == s.selected { "Today" } else { long[(s.first + s.selected - 1) % 7] }, note)
+                v.text("date", "${s.title.split(" ")[0]} ${s.selected}", title)
+            }
+            v.row("entry", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                let field = field_style(mut v, k, s.draft)
+                v.field("draft", "Add a task", s.draft, ui.FieldSpec { style: field, h: .Fixed(34.0) }, { move value => .Draft { value: move value } })
+                v.on_key(.Enter, ui.Mods {}, .Add)
+                tool(mut v, k, "add", "plus", "Add task", false, !s.draft.trim().is_empty(), .Add, .BelowLeft)
+            }
+            if s.tasks.is_empty() { empty_note(mut v, k, "check", "Nothing planned", "Tasks for this day show here") }
+            else {
+                v.scroll("tasks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.col("list", ui.Box { w: .Fill, gap: 3.0 }) { mut v => for i in 0..s.tasks.len() { draw_task(s.tasks[i], k, i, mut v) } }
                 }
             }
+            if !s.notice.is_empty() { v.text("notice", s.notice, note) }
         }
-        if !s.notice.is_empty() { v.text("notice", s.notice, muted) }
     }
     v.key(.Escape, ui.Mods {}, .Quit)
-    v.key(.Left, ui.Mods {}, .Previous)
-    v.key(.Right, ui.Mods {}, .Next)
+    let steps: [(ui.KeyIn, i64); 4] = [(.Left, -1), (.Right, 1), (.Up, -7), (.Down, 7)]
+    for (key, by) in steps { v.key(key, ui.Mods {}, .Step { by }) }
+    v.key(.PageUp, ui.Mods {}, .Previous)
+    v.key(.PageDown, ui.Mods {}, .Next)
+}
+
+priv fn draw_day(s: CalendarState, k: Look, day: u64, weekend: bool, mut v: ui.View<CalendarMsg>) {
+    let picked = day == s.selected
+    let today = day == s.today
+    let bg = if picked { k.accent } else { ui.Color.clear() }
+    let st = v.style(ui.Style {
+        bg: .Some(bg), hover_bg: .Some(if picked { k.accent } else { k.hover }), radius: 12.0
+        border: .Some(if today { k.accent } else { ui.Color.clear() }), border_w: 1.5
+    })
+    let ink = if picked { k.on_accent } else if today { k.accent } else if weekend { k.muted } else { k.text }
+    let face = ink_style(mut v, ink, 14.0, if picked || today { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+    v.stack("number", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), style: st }) { mut v =>
+        v.on_click(.Select { day })
+        v.describe_label("$day")
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            if s.busy.contains(day) { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(19.5, 35.0, 5.0, 5.0), fill: if picked { k.on_accent } else { k.accent }, radius: 2.5 }) }
+            v.text("label", "$day", face)
+        }
+    }
+}
+
+priv fn draw_task(row: str, k: Look, i: u64, mut v: ui.View<CalendarMsg>) {
+    let done = row.starts_with("1 ")
+    let title = row[2..row.len()].clone()
+    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), radius: 7.0, pad: ui.Insets { left: 8.0, right: 2.0 } })
+    let face = v.style(ui.Style { color: .Some(if done { k.muted } else { k.text }), font: ui.Font { size_pt: 13.0 } })
+    let mark = v.style(ui.Style { bg: .Some(if done { k.accent } else { ui.Color.clear() }), border: .Some(if done { k.accent } else { k.muted }), border_w: 1.5, radius: 9.0, pad: ui.Insets.all(3.0) })
+    let hovered = v.hover_within(v.scope_id().child("task-$i"))
+    v.row("task-$i", ui.Box { w: .Fill, h: .Fixed(36.0), gap: 10.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.Toggle { index: i })
+        v.stack("mark", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), style: mark }) { mut v => if done { icon(mut v, "check", "check", 12.0, k.on_accent) } else { v.decorative() } }
+        v.text_box("title", truncate_label(title, 28), .Fill, .Hug, face)
+        if hovered { tool(mut v, k, "remove", "close", "Delete task", false, true, .Remove { index: i }, .BelowLeft) }
+    }
 }
 
 priv fn task_path(s: CalendarState) -> str {
@@ -103,11 +145,22 @@ priv fn load_tasks(mut s: CalendarState) needs { std.sys.Fs } {
     s.notice = ""
 }
 
+priv fn mark_busy(mut s: CalendarState) needs { std.sys.Fs } {
+    let out: Vec<u64> = []
+    for day in 1..s.days + 1 {
+        for row in read_txt("${s.directory}/${s.month}-$day.tasks").lines() {
+            if row.starts_with("0 ") { out.push(day); break }
+        }
+    }
+    s.busy = move out
+}
+
 priv fn save_tasks(mut s: CalendarState, tasks: Vec<str>) -> bool needs { std.sys.Fs } {
     let _ = (try std.sys.Fs.make_dir_all(s.directory)).ok()
     let bytes = std.bytes.of_str(std.text.join(tasks, "\n"))
     if (try std.sys.Fs.write_atomic(task_path(s), bytes.view_of())).is_ok() {
         s.tasks = tasks.clone()
+        mark_busy(mut s)
         s.notice = ""
         return true
     }
@@ -119,14 +172,15 @@ priv fn run_calendar() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, u
     let home = std.sys.Env.var("HOME") ?? "/tmp"
     let state = CalendarState { palette: read_native_palette(), directory: "$home/.local/share/hemos/calendar" }
     load_month(mut state, "")
+    mark_busy(mut state)
     state.selected = std.num.max(state.today, 1)
     load_tasks(mut state)
-    ui.app.run("hemOS Calendar", 620.0, 610.0, move state, draw_calendar,
+    ui.app.run("hemOS Calendar", 780.0, 470.0, move state, draw_calendar,
         { mut s, move msg, mut cmds =>
             match move msg {
-                .Previous => { load_month(mut s, "-1 month"); s.selected = 1; load_tasks(mut s) }
-                .Next => { load_month(mut s, "+1 month"); s.selected = 1; load_tasks(mut s) }
-                .Today => { load_month(mut s, ""); s.selected = std.num.max(s.today, 1); load_tasks(mut s) }
+                .Previous => { load_month(mut s, "-1 month"); mark_busy(mut s); s.selected = 1; load_tasks(mut s) }
+                .Next => { load_month(mut s, "+1 month"); mark_busy(mut s); s.selected = 1; load_tasks(mut s) }
+                .Today => { load_month(mut s, ""); mark_busy(mut s); s.selected = std.num.max(s.today, 1); load_tasks(mut s) }
                 .Select { day } => { s.selected = day; load_tasks(mut s) }
                 .Draft { value } => s.draft = move value
                 .Add => {
@@ -144,6 +198,18 @@ priv fn run_calendar() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, u
                     let flag = if row.starts_with("1 ") { "0" } else { "1" }
                     tasks[index] = "$flag ${row[2..row.len()]}"
                     let _ = save_tasks(mut s, tasks)
+                }
+                .Remove { index } => {
+                    let tasks: Vec<str> = []
+                    for i in 0..s.tasks.len() { if i != index { tasks.push(s.tasks[i].clone()) } }
+                    let _ = save_tasks(mut s, tasks)
+                }
+                .Step { by } => {
+                    let to = s.selected.to_i64() + by
+                    if to < 1 { load_month(mut s, "-1 month"); mark_busy(mut s); s.selected = (s.days.to_i64() + to).to_u64() }
+                    else if to > s.days.to_i64() { let past = to - s.days.to_i64(); load_month(mut s, "+1 month"); mark_busy(mut s); s.selected = past.to_u64() }
+                    else { s.selected = to.to_u64() }
+                    load_tasks(mut s)
                 }
                 .Quit => cmds.quit()
             }
