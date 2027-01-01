@@ -17,14 +17,14 @@ ls -ld / /opt /opt/VirtualBox
 sudo chown root:root /opt; sudo chmod 755 /opt
 sudo rmmod kvm_amd kvm_intel kvm 2>/dev/null
 VBoxManage --version
-ln -s "$(ls "$GITHUB_WORKSPACE"/out/hemos-*.iso)" /tmp/h.iso
+iso=$(ls "$GITHUB_WORKSPACE"/out/hemos-*.iso)
 v() { sudo VBoxManage "$@"; }
 v createvm --name h --ostype ArchLinux_64 --register
 v modifyvm h --memory 4096 --cpus 2 --firmware efi --graphicscontroller vmsvga --vram 128 --mouse usbtablet --nic1 nat --uart1 0x3F8 4 --uartmode1 file /tmp/serial.log
 v storagectl h --name SATA --add sata --portcount 2
 v createmedium disk --filename /tmp/h.vdi --size 30000
 v storageattach h --storagectl SATA --port 0 --device 0 --type hdd --medium /tmp/h.vdi
-v storageattach h --storagectl SATA --port 1 --device 0 --type dvddrive --medium /tmp/h.iso
+v storageattach h --storagectl SATA --port 1 --device 0 --type dvddrive --medium "$iso" || exit 1
 ldd /opt/VirtualBox/VBoxHeadless /opt/VirtualBox/VBoxC.so /opt/VirtualBox/VBoxDD.so /opt/VirtualBox/VBoxVMM.so /opt/VirtualBox/VBoxRT.so | grep -B3 "not found"
 if ! v startvm h --type headless; then
   sudo timeout 20 /opt/VirtualBox/VBoxHeadless --startvm h 2>&1 | tail -30
