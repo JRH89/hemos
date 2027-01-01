@@ -112,9 +112,6 @@ jobs:
           kill "$(cat /tmp/qemu.pid)"
           test -n "$booted"
 
-      - name: TEMPORARY VirtualBox install test
-        run: bash iso/vbox-debug.sh
-
       - name: Attach the ISO to the release
         if: ${{ inputs.tag != '' }}
         env:
