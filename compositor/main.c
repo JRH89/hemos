@@ -15,6 +15,7 @@
 #include <wlr/backend/session.h>
 #include <wlr/interfaces/wlr_buffer.h>
 #include <wlr/render/allocator.h>
+#include <wlr/render/pixman.h>
 #include <wlr/render/wlr_renderer.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>
@@ -1258,6 +1259,11 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
     desktop.renderer = wlr_renderer_autocreate(backend);
+    if (!desktop.renderer && !getenv("WLR_RENDERER")) {
+        // Virtual machines without 3D support have no usable EGL device.
+        wlr_log(WLR_INFO, "No GPU renderer available, using software rendering");
+        desktop.renderer = wlr_pixman_renderer_create();
+    }
     if (!desktop.renderer || !wlr_renderer_init_wl_display(desktop.renderer, desktop.display)) {
         return EXIT_FAILURE;
     }
