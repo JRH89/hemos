@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dusk">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>hemOS — Interactive Linux Desktop Tour</title>
-  <meta name="description" content="hemOS is an Arch Linux desktop with its own Wayland compositor and Blood apps. Explore real desktop captures and a one-minute film." />
-  <meta property="og:title" content="hemOS — Interactive Linux Desktop Tour" />
-  <meta property="og:description" content="Tour the app launcher, tiled workspaces, themes and developer settings." />
+  <title>hemOS: a keyboard-first Arch Linux desktop</title>
+  <meta name="description" content="hemOS is an Arch Linux desktop with its own Wayland compositor and native Blood apps. Drive a small version of it right in the browser." />
+  <meta property="og:title" content="hemOS: a keyboard-first Arch Linux desktop" />
+  <meta property="og:description" content="Its own Wayland compositor, native Blood apps and seven themes. Tile windows right on the page." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://jrh89.github.io/hemos/" />
   <meta property="og:image" content="https://jrh89.github.io/hemos/assets/social-preview.png" />
@@ -14,50 +14,91 @@
   <meta property="og:image:height" content="640" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://jrh89.github.io/hemos/assets/social-preview.png" />
-  <link rel="stylesheet" href="tour.css">
-  <script src="tour.js" defer></script>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-75 -75 150 150'%3E%3Cpath d='M0-68C18-36 50-4 50 24A50 50 0 1 1-50 24C-50-4-18-36 0-68Z' fill='%23f43f63'/%3E%3C/svg%3E">
+  <link rel="preload" href="assets/fonts/jetbrains-mono-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    try {
+      const saved = localStorage.getItem('hemos-theme');
+      if (/^(obsidian|dusk|paper|nord|github-dark|catppuccin|tokyo-night)$/.test(saved)) document.documentElement.dataset.theme = saved;
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="site.css">
+  <script src="site.js" defer></script>
 </head>
 <body>
-  <nav aria-label="Main">
-    <a class="brand" href="./"><svg viewBox="-60 -75 120 150" width="31" height="36" aria-hidden="true"><path d="M0 -68 C18 -36 50 -4 50 24 A50 50 0 1 1 -50 24 C-50 -4 -18 -36 0 -68 Z" fill="#f43f63"/><rect x="-30" y="2" width="60" height="42" rx="8" fill="#09090b"/><path d="M-17 15L-7 23L-17 31M2 31H17" stroke="#64ffbf" stroke-width="6" stroke-linecap="round" fill="none"/></svg>hemOS</a>
-    <a href="#tour">Explore</a><a href="#demo-video">Film</a><a href="desktop.html">Guide</a>
-    <a href="kernel.html" class="research">Kernel lab</a><a href="https://github.com/JRH89/hemos">GitHub ↗</a>
-  </nav>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="drop" viewBox="-52 -70 104 146"><path d="M0-68C18-36 50-4 50 24A50 50 0 1 1-50 24C-50-4-18-36 0-68Z" fill="#f43f63"/><rect x="-30" y="2" width="60" height="42" rx="8" fill="#09090b"/><path d="M-17 15L-7 23L-17 31M2 31H17" stroke="#64ffbf" stroke-width="6" stroke-linecap="round" fill="none"/></symbol></svg>
+
+  <section class="hero" id="top">
+    <div class="walls" aria-hidden="true"></div>
+    <nav aria-label="Main">
+      <a class="brand" href="./"><svg width="24" height="34" aria-hidden="true"><use href="#drop"/></svg>hemOS</a>
+      <a href="#themes">Themes</a><a href="#demo-video">Film</a><a href="#keys">Keys</a><a href="desktop.html">Guide</a>
+      <a href="https://github.com/JRH89/hemos">GitHub</a>
+    </nav>
+    <div class="copy">
+      <h1>Your desktop, at your fingertips.</h1>
+      <p>hemOS is an Arch Linux desktop with its own Wayland compositor and native apps written in Blood. Try a small version right here: click the desktop and press a key.</p>
+      <div class="acts" id="acts" aria-label="Desktop controls"></div>
+      <div class="cta"><a class="go" href="#get">Get hemOS</a><button id="max" type="button">Fill the screen</button></div>
+    </div>
+    <div class="desk" id="desk" tabindex="0" role="group" aria-label="Interactive hemOS desktop. Enter opens a terminal, E opens Files, T changes the theme, Q closes a window, Escape leaves."></div>
+    <div class="bar" aria-label="hemOS bar">
+      <div><button id="logo" type="button" aria-label="Open launcher"><svg width="14" height="20" aria-hidden="true"><use href="#drop"/></svg></button><span id="spaces"></span></div>
+      <time id="clock"></time>
+      <div><span id="hint">Click the desktop to use your keyboard</span><button id="tname" type="button" aria-label="Next theme"></button></div>
+    </div>
+  </section>
+
   <main>
-    <header>
-      <div><small>ARCH LINUX &nbsp; / &nbsp; DESKTOP PREVIEW</small>
-        <h1>hemOS<span>.</span></h1></div>
-      <p>A keyboard-first Linux desktop with its own Wayland compositor. Open a terminal, tile your tools and switch between five workspaces.</p>
-    </header>
-    <section id="tour" aria-label="Interactive desktop tour">
-      <div class="viewport"><div id="screen">
-        <img id="capture" src="assets/tour/files.webp" width="1920" height="1080" alt="Files on the hemOS desktop">
-        <div id="targets"></div>
-      </div></div>
-      <aside>
-        <div class="row"><small id="count">DESKTOP TOUR</small><button id="zoom" aria-pressed="false">Zoom in</button><a id="full" href="assets/tour/files.webp" target="_blank" rel="noopener">Full size ↗</a></div>
-        <div aria-live="polite"><h2 id="name">Files</h2><kbd id="keys">Super + E</kbd>
-          <p id="detail">Explore real captures from the live ISO. Select a marked area or choose a scene below.</p></div>
-        <div id="choices" aria-label="Tour scenes"></div>
-        <div class="row steps"><button id="prev" aria-label="Previous scene">←</button><button id="next">Next scene →</button></div>
-      </aside>
+    <section class="themes" id="themes">
+      <div class="wrap head"><h2>Seven moods. One keystroke.</h2>
+        <p><kbd>Super</kbd> <kbd>T</kbd> changes the palette and the wallpaper together. Pick one here and this whole site follows.</p></div>
+      <div class="strips" id="strips"></div>
     </section>
-    <p class="note">Interactive screenshots from KVM · Select a highlighted area or use the scene buttons. <a href="desktop.html">Get the desktop guide →</a></p>
-    <section id="demo-video">
-      <small>01:00 &nbsp; / &nbsp; 1080P &nbsp; / &nbsp; SILENT</small>
-      <h2>One minute on hemOS</h2>
-      <p>Recorded from the 0.7.0 native live ISO. Follow the on-screen shortcuts or jump to a chapter.</p>
-      <video controls playsinline preload="metadata" poster="assets/tour/apps.webp" width="1920" height="1080" aria-label="hemOS desktop recording with on-screen keyboard shortcuts">
-        <source src="assets/hemos-demo.mp4" type="video/mp4">
-      </video>
-      <div id="chapters"></div>
-      <details><summary>Video description</summary><p>Welcome opens over the wallpaper. Esc reveals the desktop. Super+Space opens the app grid. Super+E opens Files, then Super+Enter tiles a terminal beside it. On workspace two, typing “calc” in the launcher finds Calculator. On workspace three, Super+A opens Hub. Super+T changes the wallpaper and palette. The first workspace still has both tiles. Setup shows the default applications and terminal fonts.</p></details>
+
+    <section class="wrap real" id="tour">
+      <div class="head"><h2>The real thing, running in KVM</h2>
+        <p>The desktop above is a browser recreation. These captures come from the 0.7.0 live ISO.</p></div>
+      <div class="pair">
+        <figure><a href="assets/tour/hub.webp"><img src="assets/tour/hub.webp" width="1920" height="1080" loading="lazy" alt="hemOS Hub with system stats, theme choices and developer tools"></a>
+          <figcaption><h3>Hub runs the place</h3><p>Themes, wallpapers, system stats and coding agents, all behind <kbd>Super</kbd> <kbd>A</kbd>.</p></figcaption></figure>
+        <figure><a href="assets/tour/setup.webp"><img src="assets/tour/setup.webp" width="1920" height="1080" loading="lazy" alt="hemOS Setup with editor, terminal, shell, browser and font choices"></a>
+          <figcaption><h3>Setup knows you write code</h3><p>Choose your editor, terminal, shell and font. Manage Git, SSH keys and secrets, then save it all as a profile.</p></figcaption></figure>
+      </div>
     </section>
-    <section class="about">
-      <div><small>DESKTOP</small><h2>Try the live ISO</h2><p>The preview runs on Arch Linux. A wlroots-based compositor manages windows and input. Blood powers the launcher, bar and built-in apps.</p><a href="desktop.html">Build and boot in QEMU →</a></div>
-      <div><small>RESEARCH</small><h2>Kernel lab</h2><p>The experimental Blood microkernel is a separate project in this repository. Explore its permissions model in a browser simulation.</p><a href="kernel.html">Open the lab →</a></div>
+
+    <section class="film" id="demo-video">
+      <div class="wrap">
+        <div class="head"><h2>One minute on hemOS</h2><p>A silent recording of the live ISO, with every shortcut shown on screen.</p></div>
+        <video controls playsinline preload="metadata" poster="assets/tour/theme.webp" width="1920" height="1080" aria-label="hemOS desktop recording with on-screen keyboard shortcuts"><source src="assets/hemos-demo.mp4" type="video/mp4"></video>
+        <div id="chapters"></div>
+        <details><summary>Video description</summary><p>Welcome opens over the wallpaper. Esc reveals the desktop. Super+Space opens the app grid. Super+E opens Files, then Super+Enter tiles a terminal beside it. On workspace two, typing “calc” in the launcher finds Calculator. On workspace three, Super+A opens Hub. Super+T changes the wallpaper and palette. The first workspace still has both tiles. Setup shows the default applications and terminal fonts.</p></details>
+      </div>
+    </section>
+
+    <section class="wrap keys" id="keys">
+      <div class="head"><h2>Hold Super. Do anything.</h2><p>Point at a shortcut to find it on the board.</p></div>
+      <div class="board" id="board" aria-hidden="true"></div>
+      <ul id="binds"></ul>
+    </section>
+
+    <section class="get" id="get">
+      <div class="wrap">
+        <div class="head"><h2>Boot it tonight</h2><p>hemOS is a development preview, so you build the live ISO yourself. GitHub does the heavy lifting, and nothing touches your disk.</p></div>
+        <ol>
+          <li><h3>Build the ISO</h3><p>Fork the repo, enable Actions and run <strong>Build Bootable ISO</strong>.</p><a href="https://github.com/JRH89/hemos/actions/workflows/iso.yml">Open the workflow</a></li>
+          <li><h3>Drop it in</h3><p>Download the ISO artifact and extract it into <code>out/</code> in your checkout.</p><a href="https://github.com/JRH89/hemos">Get the source</a></li>
+          <li><h3>Boot it</h3><p>With QEMU and KVM installed, start the live session, then choose <strong>Try hemOS</strong>.</p><a href="desktop.html">Read the guide</a></li>
+        </ol>
+        <div class="cmd"><code>./iso/run-vm.sh --live-only --fullscreen</code><button type="button" id="copy">Copy</button></div>
+      </div>
+    </section>
+
+    <section class="wrap lab">
+      <div><h2>There’s a kernel in here too</h2><p>The repo also holds an experimental microkernel written in Blood. Nothing runs as root. Every task starts with zero permissions and has to be handed each one. It’s separate from the desktop, and you can poke at a simulation in your browser.</p></div>
+      <a class="go" href="kernel.html">Open the kernel lab</a>
     </section>
   </main>
-  <footer><a href="https://github.com/JRH89/hemos">Source on GitHub</a><a href="api/">Blood API</a><a href="kernel.html#install">Standalone CLI</a><a href="assets/hemos-demo.mp4" download>Download MP4</a></footer>
+  <footer class="wrap"><span class="brand"><svg width="17" height="24" aria-hidden="true"><use href="#drop"/></svg>hemOS</span><a href="https://github.com/JRH89/hemos">Source</a><a href="api/">Blood API</a><a href="kernel.html#install">Standalone CLI</a><a href="assets/hemos-demo.mp4" download>Download the film</a></footer>
 </body>
 </html>
