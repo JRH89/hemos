@@ -1,10 +1,10 @@
-## New in 0.7.2
+## New in 0.7.3
 
-- Every app is redesigned with one shared look, in all seven themes.
-- The text editor has tabs, a full toolbar, line numbers, code coloring, and find and replace.
-- The image app can crop, rotate, flip, adjust, filter, draw and resize, with undo.
-- Files has thumbnails, a list view, multi-select, search, a right-click menu, and copy and paste for whole folders.
-- Screenshots work again. Before, they failed with "Screenshot failed".
+- Open apps change color as soon as you pick a theme. Terminals pick it up when you open a new one.
+- The launcher puts the best match first, so typing "text" opens Text Editor.
+- Esc closes the right-click menu in Files and the dialogs in the apps.
+- The disk image includes the Inter font, so every app looks the way it was designed.
+- There is a new one-minute film of the desktop, also in your Videos folder.
 
 ## Download the desktop
 

@@ -128,23 +128,20 @@ priv fn load_apps() -> Vec<AppTile> needs { std.sys.Env, std.sys.Fs } {
     out
 }
 
+/// Lists the matching apps, best match first. A match in the name counts for more than one in the command.
 priv fn recompute_filter(mut s: LauncherState) {
     let next: Vec<u64> = []
-    let i: u64 = 0
-    while i < s.all.len() {
-        let sc1 = hemos.fuzzy_score(s.query, s.all[i].name)
-        let sc2 = hemos.fuzzy_score(s.query, s.all[i].exec_cmd)
-        if sc1 > 0 || sc2 > 0 {
-            next.push(i)
-        }
-        i += 1
+    let scores: Vec<u64> = []
+    for i in 0..s.all.len() {
+        let score = std.num.max(hemos.fuzzy_score(s.query, s.all[i].name) * 2, hemos.fuzzy_score(s.query, s.all[i].exec_cmd))
+        if score == 0 { continue }
+        let at = next.len()
+        while at > 0 && scores[at - 1] < score { at -= 1 }
+        let _ = try next.insert(at, i)
+        let _ = try scores.insert(at, score)
     }
     s.filtered = next
-    if s.filtered.is_empty() {
-        s.selected = 0
-    } else if s.selected >= s.filtered.len() {
-        s.selected = s.filtered.len() - 1
-    }
+    s.selected = 0
 }
 
 priv fn truncate_label(s: str, max_len: u64) -> str {
@@ -360,4 +357,18 @@ pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, ui.WaylandHost } {
         dispatch_gui()
     }
+}
+
+test "Launcher puts the closest name first" {
+    let s = LauncherState {
+        theme: "obsidian"
+        all: [
+            AppTile { name: "Next Theme", exec_cmd: "hemos theme next", terminal: false }
+            AppTile { name: "Text Editor", exec_cmd: "hemos-ui --editor", terminal: false }
+        ]
+        filtered: [], query: "text", selected: 1, launch_cmd: "", launch_terminal: false
+    }
+    recompute_filter(mut s)
+    assert(s.filtered.len() == 2 && s.all[s.filtered[0]].name == "Text Editor")
+    assert(s.selected == 0)
 }

@@ -1,6 +1,6 @@
 Package {
     name: "hemos_cli"
-    version: "0.7.2"
+    version: "0.7.3"
     entry: "hemos_cli.main"
     deps: [Dep { name: "hemos" }]
 }

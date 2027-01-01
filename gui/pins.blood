@@ -238,7 +238,7 @@ priv fn draw_desktop_pins(s: PinsState, mut v: ui.View<PinsMsg>) {
     }
 }
 
-priv fn run_desktop_pins() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.WaylandHost } {
+priv fn run_desktop_pins() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost, ui.WaylandHost } {
     let workspace = pin_workspace()
     let path = pin_file(workspace)
     let raw = read_txt(path)
@@ -252,8 +252,10 @@ priv fn run_desktop_pins() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proces
     let scene = ui.Scene.open<PinsMsg>(1024, 420.0, 365.0)
     let text = ui.OutlineText {}
     let events = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let theme_at: u64 = 0
     let moving = false
     while !scene.quit {
+        follow_theme(mut state.palette, mut scene, mut theme_at)
         let frame = scene.step_host_with(state, mut win, draw_desktop_pins)
         show_frame(mut win, mut scene, frame, mut moving)
         let alive = win.poll_inputs_with(200, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_desktop_pins,

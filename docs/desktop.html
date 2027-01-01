@@ -27,10 +27,10 @@
     <h1>hemOS Desktop</h1>
     <p>hemOS is a keyboard-first desktop on Arch Linux. The hemOS Wayland compositor manages tiling, focus, workspaces, and wallpaper using wlroots. Blood powers the desktop bar, launcher, Hub, and built-in apps.</p>
 
-    <img src="assets/native-desktop-preview.webp" width="1280" height="720" alt="hemOS development preview with the launcher open over the desktop">
+    <img src="assets/native-desktop-preview.webp" width="1600" height="900" alt="hemOS launcher open over the desktop">
 
     <h2>Try the Linux desktop</h2>
-    <p>The <a href="./#tour">captures</a> and <a href="./#demo-video">recording</a> show a local 0.7.0 development ISO in KVM. The native desktop source is on <a href="https://github.com/JRH89/hemos">main</a>. The standalone CLI is a separate download.</p>
+    <p>The <a href="./#tour">captures</a> and <a href="./#demo-video">recording</a> show the real desktop and apps in a test session. The native desktop source is on <a href="https://github.com/JRH89/hemos">main</a>. The standalone CLI is a separate download.</p>
     <p><a href="https://github.com/JRH89/hemos/releases/latest/download/hemos-desktop-x86_64.iso">Download the latest hemOS ISO</a> (about 1.9 GB). To run it from USB, write it with balenaEtcher or Rufus in DD mode, which erases the stick. Turn off Secure Boot and boot from the stick.</p>
     <p>To run it in QEMU and KVM, put the ISO in <code>out/</code> in a checkout of the repository. Boot without attaching a disk:</p>
     <pre><code>./iso/run-vm.sh --live-only --fullscreen</code></pre>
@@ -47,7 +47,7 @@
     </ul>
     <p>Hub includes built-in wallpapers and a preview picker. Chromium applies the selected palette at startup. The bar clock opens a local month view. Quick settings include Wi-Fi, battery, sound, and primary-display resolution. System packages use Arch’s <code>pacman</code>.</p>
     <h2>Apps and workspace shortcuts</h2>
-    <p>Files has a sidebar, breadcrumbs, thumbnail previews, and Trash with restore and permanent-delete confirmation. Text Editor supports multiline editing, Find, undo and redo, and the Wayland clipboard.</p>
+    <p>Files has a sidebar, breadcrumbs, thumbnail previews, and Trash with restore and permanent-delete confirmation. Images can crop, rotate, draw, adjust and filter a picture. Text Editor has tabs, code coloring, find and replace, undo and redo, and the Wayland clipboard.</p>
     <p>Right-click the desktop to manage apps for the current workspace. Shortcuts can be grouped and reordered. Right-click the <strong>hemOS logo</strong> on the bar to manage up to four pins shared by all workspaces.</p>
     <h2>Developer setup</h2>
     <p>In Setup → Defaults, choose a terminal, editor, shell, browser and installed AI agent. New terminals use JetBrainsMono Nerd Font Mono by default. You can switch to Fira Code, Cascadia Code or Geist Mono.</p>

@@ -12,9 +12,9 @@ hemOS is an Arch-based, developer-first Linux desktop with its own Wayland compo
 
 ## Desktop tour
 
-[![hemOS desktop recording showing the app launcher, tiled windows, workspaces, themes and Setup](docs/assets/hemos-preview.gif)](https://jrh89.github.io/hemos/#demo-video)
+[![hemOS desktop recording showing the launcher, Files, the image editor, the text editor and live theme changes](docs/assets/hemos-preview.gif)](https://jrh89.github.io/hemos/#demo-video)
 
-Recorded in KVM from the hemOS 0.7.0 native live ISO. The animation is an excerpt. The [full 1080p video](docs/assets/hemos-demo.mp4) includes on-screen shortcuts.
+Recorded from the real hemOS desktop and apps in a test session. The animation is an excerpt. The [full video](docs/assets/hemos-demo.mp4) is about a minute long.
 
 ## Experimental Blood kernel
 
@@ -56,7 +56,7 @@ blood test && blood check && blood lint && blood build hemos_cli.main -o hemos
 
 The current development preview has a native tiling compositor, five workspaces, and a small set of built-in apps. The editor, icons, and workspace shortcuts shown here were tested in a live KVM session.
 
-![hemOS development preview showing the native launcher and bundled app icons](docs/assets/native-desktop-preview.webp)
+![hemOS launcher with its app icons over the Obsidian wallpaper](docs/assets/native-desktop-preview.webp)
 
 **Download** — [hemos-desktop-x86_64.iso](https://github.com/JRH89/hemos/releases/latest/download/hemos-desktop-x86_64.iso) is the whole OS (about 1.9 GB). Write it to a USB stick or boot it in a VM. Turn off Secure Boot first. The standalone CLI is a separate file and does not install the desktop.
 

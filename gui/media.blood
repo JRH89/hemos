@@ -237,7 +237,7 @@ priv fn load_pdf_thumb(mut s: PdfState, mut win: ui.Window) -> bool needs { std.
     true
 }
 
-priv fn run_pdf(path: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+priv fn run_pdf(path: str) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
     let palette = read_native_palette()
     let win = ui.Window.open(960.0, 760.0, "hemOS PDF Viewer", if look_of(palette).light { .Light } else { .Dark }, .Standard)
     if !win.is_open() { return 2u8 }
@@ -249,11 +249,13 @@ priv fn run_pdf(path: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proces
     let events = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     show_pdf_page(mut state, mut win)
     let more = true
+    let theme_at: u64 = 0
     let moving = false
     while !scene.quit {
+        follow_theme(mut state.palette, mut scene, mut theme_at)
         let frame = scene.step_host_with(state, mut win, draw_pdf)
         show_frame(mut win, mut scene, frame, mut moving)
-        let alive = win.poll_inputs_with(if more { 1 } else { 1000 }, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_pdf,
+        let alive = win.poll_inputs_with(if more { 1 } else { 400 }, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_pdf,
             { mut s, move msg, move cmds =>
                 let c = move cmds
                 if msg is .Refocus { c.focus(ui.key("app").child("sheet").child("card").child("foot").child("name")) }
@@ -388,7 +390,7 @@ priv fn walls_on(mut s: WallState, move msg: WallMsg) needs { std.sys.Env, std.s
     }
 }
 
-priv fn run_wallpapers() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+priv fn run_wallpapers() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
     let palette = read_native_palette()
     let win = ui.Window.open(940.0, 660.0, "hemOS Wallpapers", if look_of(palette).light { .Light } else { .Dark }, .Standard)
     if !win.is_open() { return 2u8 }
@@ -398,11 +400,13 @@ priv fn run_wallpapers() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process,
     let text = ui.OutlineText {}
     let events = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     let loading: u64 = 0
+    let theme_at: u64 = 0
     let moving = false
     while !scene.quit {
+        follow_theme(mut state.palette, mut scene, mut theme_at)
         let frame = scene.step_host_with(state, mut win, draw_walls)
         show_frame(mut win, mut scene, frame, mut moving)
-        let alive = win.poll_inputs_with(if loading < state.walls.len() { 1 } else { 1000 }, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_walls,
+        let alive = win.poll_inputs_with(if loading < state.walls.len() { 1 } else { 400 }, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_walls,
             { mut s, move msg, move cmds =>
                 let c = move cmds
                 if msg is .Quit { c.quit() }

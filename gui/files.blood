@@ -4,7 +4,7 @@ namespace hemos_gui
 @derive(Copy, Eq)
 priv enum FileCmd {
     Back, Forward, Up, Home, Refresh, Trash, Hidden, View, Address, Find, NewFolder, NewFile, Rename, Confirm
-    Open, Copy, Cut, Paste, Archive, Extract, Delete, SelectAll, Restore, Purge, EmptyTrash, Info, Terminal, Cancel
+    Open, Copy, Cut, Paste, Archive, Extract, Delete, SelectAll, Restore, Purge, EmptyTrash, Info, Terminal, Cancel, CloseMenu
 }
 
 @derive(Eq)
@@ -388,6 +388,7 @@ priv fn files_do(mut s: FileState, cmd: FileCmd) needs { std.sys.Fs, std.sys.Pro
         .SelectAll => { s.picked.clear(); for i in s.shown { s.picked.push(row_key(s.rows[i])) } }
         .Info => { if one { s.sheet = "info" } }
         .Terminal => { let _ = run_ok("sh", ["-c", "cd -- \"$$1\" && nohup hemos-terminal >/dev/null 2>&1 &", "sh", s.dir.clone()]) }
+        .CloseMenu => {}
         .Cancel => {
             if !s.sheet.is_empty() { s.sheet = "" }
             else if s.addressing { s.addressing = false }
@@ -529,8 +530,9 @@ priv fn blank_press(kind: ui.InputKind, x: f32, y: f32) -> ui.Reply<FileMsg> {
 }
 
 priv fn file_keys(s: FileState, mut v: ui.View<FileMsg>) {
-    v.key(.Escape, ui.Mods {}, if s.menu { .Blank } else { .Do { cmd: .Cancel } })
-    if !s.sheet.is_empty() { v.key(.Enter, ui.Mods {}, .Do { cmd: .Confirm }); return }
+    // An open menu or sheet covers the window and has its own keys.
+    if s.menu || !s.sheet.is_empty() { return }
+    v.key(.Escape, ui.Mods {}, .Do { cmd: .Cancel })
     if s.addressing || s.finding { ctrl_key(mut v, 102u32, false, .Do { cmd: .Find }); return }
     let plain: [(ui.KeyIn, FileCmd); 5] = [(.Enter, .Open), (.Backspace, .Up), (.Delete, .Delete), (.F { n: 2u8 }, .Rename), (.F { n: 5u8 }, .Refresh)]
     for (key, cmd) in plain { v.key(key, ui.Mods {}, .Do { cmd }) }
@@ -792,6 +794,7 @@ priv fn draw_file_menu(s: FileState, k: Look, mut v: ui.View<FileMsg>) {
         shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4, overlay: true, blocks_input: true
     })
     v.col("menu", ui.Box { w: .Fixed(v.width()), h: .Fixed(v.height()), style: shade }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Do { cmd: .CloseMenu })
         v.col("card", ui.Box { w: .Fixed(w), h: .Fixed(h), style: card }) { mut v =>
             for (symbol, label, keys, cmd) in rows {
                 let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.over_srgb(k.raised, k.accent, 0.3)), radius: 6.0, pad: ui.Insets.xy(9.0, 0.0) })
@@ -819,6 +822,8 @@ priv fn draw_file_sheet(s: FileState, k: Look, mut v: ui.View<FileMsg>) {
     let removing = s.sheet == "purge" || s.sheet == "empty"
     let heading = match s.sheet { "new" => "New folder", "file" => "New text file", "rename" => "Rename", "purge" => "Delete for good?", "empty" => "Empty the Trash?", _ => "Details" }
     open_sheet(mut v, k, 400.0, 0.0) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Do { cmd: .Cancel })
+        v.key(.Enter, ui.Mods {}, .Do { cmd: .Confirm })
         v.col("body", ui.Box { w: .Fill, h: .Hug, gap: 12.0, style: pad }) { mut v =>
             v.text("title", heading, title)
             if removing {
@@ -899,14 +904,16 @@ priv fn run_files(initial: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.P
     let more = true
     let grid = state.grid
     let pictured = state.dir.clone()
+    let theme_at: u64 = 0
     let moving = false
     while !scene.quit {
+        follow_theme(mut state.palette, mut scene, mut theme_at)
         let view = scene.vp()
         if view.w != state.w || view.h != state.h { state.w = view.w; state.h = view.h; scene.invalidate() }
         state.today = std.sys.Clock.wall().ns
         let frame = scene.step_host_with(state, mut win, draw_files)
         show_frame(mut win, mut scene, frame, mut moving)
-        let alive = win.poll_inputs_with(if more { 1 } else { 1000 }, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_files,
+        let alive = win.poll_inputs_with(if more { 1 } else { 400 }, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_files,
             { mut s, move msg, move cmds =>
                 let c = move cmds
                 if msg is .Quit { c.quit() }

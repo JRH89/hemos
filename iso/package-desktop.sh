@@ -27,6 +27,7 @@ files=(
   usr/local/bin/hemos usr/local/bin/hemos-*
   usr/local/lib/libwgpu_native.so etc/ld.so.conf.d/hemos.conf
   etc/systemd/user/hemos-ssh-agent.service
+  etc/fonts/conf.d/50-hemos.conf usr/share/fonts/hemos/*
   usr/share/hemos/wallpaper.png usr/share/hemos/wallpapers/* usr/share/hemos/starter/*
   usr/share/wayland-sessions/hemos.desktop
   usr/share/applications/hemos-*.desktop
