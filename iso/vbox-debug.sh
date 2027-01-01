@@ -2,11 +2,16 @@
 # Temporary: boot the released ISO in VirtualBox and dump the session errors.
 set -x
 sudo rmmod kvm_amd kvm_intel kvm 2>/dev/null
-curl -fsSL https://www.virtualbox.org/download/oracle_vbox_2016.asc | sudo gpg --dearmor -o /usr/share/keyrings/vbox.gpg
-echo "deb [arch=amd64 signed-by=/usr/share/keyrings/vbox.gpg] https://download.virtualbox.org/virtualbox/debian noble contrib" | sudo tee /etc/apt/sources.list.d/vbox.list
 sudo apt-get update -qq
-sudo apt-get install -y -qq "linux-headers-$(uname -r)" virtualbox-7.2 imagemagick >/tmp/apt.log 2>&1 || tail -20 /tmp/apt.log
-sudo /sbin/vboxconfig
+sudo apt-get install -y -qq "linux-headers-$(uname -r)" build-essential imagemagick >/tmp/apt.log 2>&1 || tail -20 /tmp/apt.log
+base=https://download.virtualbox.org/virtualbox
+latest=$(curl -fsSL $base/LATEST.TXT)
+cd /tmp
+curl -fsSLO "$base/$latest/SHA256SUMS"
+run=$(grep -oE "VirtualBox-$latest-[0-9]+-Linux_amd64.run" SHA256SUMS | head -1)
+curl -fsSLO "$base/$latest/$run"
+sha256sum -c --ignore-missing SHA256SUMS || exit 1
+sudo sh "$run" 2>&1 | tail -25
 sudo modprobe vboxdrv || { sudo tail -40 /var/log/vbox-setup.log; exit 1; }
 VBoxManage --version
 curl -fsSL -o /tmp/h.iso https://github.com/JRH89/hemos/releases/download/v0.7.0/hemos-desktop-x86_64.iso
