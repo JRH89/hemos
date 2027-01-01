@@ -1,0 +1,200 @@
+/// The file chooser shared by the editor, image and PDF apps.
+namespace hemos_gui
+
+@derive(Copy, Eq)
+priv enum PickKind { Text, Images, Pdf }
+
+@derive(Eq)
+priv enum PickMsg {
+    Folder { dir: str }
+    File { path: str }
+    Name { value: str }
+    Hidden
+    Accept
+    Cancel
+}
+
+priv struct Picker {
+    open: bool = false
+    saving: bool = false
+    title: str = ""
+    kind: PickKind = .Text
+    home: str = "/"
+    dir: str = ""
+    name: str = ""
+    hidden: bool = false
+    replace: bool = false
+    notice: str = ""
+    entries: Vec<std.sys.DirEntry> = []
+}
+
+priv fn is_image_name(name: str) -> bool {
+    let n = std.text.ascii_lower_str(name)
+    n.ends_with(".png") || n.ends_with(".jpg") || n.ends_with(".jpeg") || n.ends_with(".bmp") || n.ends_with(".gif") || n.ends_with(".webp")
+}
+
+priv fn file_symbol(name: str, folder: bool) -> str {
+    if folder { return "folder" }
+    let n = std.text.ascii_lower_str(name)
+    if is_image_name(n) { return "image" }
+    if n.ends_with(".mp4") || n.ends_with(".mkv") || n.ends_with(".webm") || n.ends_with(".mov") { return "video" }
+    if n.ends_with(".zip") || n.ends_with(".gz") || n.ends_with(".xz") || n.ends_with(".zst") || n.ends_with(".tar") { return "archive" }
+    if n.ends_with(".pdf") { return "book" }
+    if !(language_of(n).0 is .Plain) { return "code" }
+    if n.ends_with(".txt") || n.ends_with(".md") || n.ends_with(".log") { return "file-text" }
+    "file"
+}
+
+priv fn size_label(bytes: u64) -> str {
+    if bytes < 1024 { return "$bytes B" }
+    let unit = "KB"
+    let tenths = bytes * 10 / 1024
+    if tenths >= 10240 { tenths = tenths / 1024; unit = "MB" }
+    if tenths >= 10240 { tenths = tenths / 1024; unit = "GB" }
+    if tenths >= 100 { "${tenths / 10} $unit" } else { "${tenths / 10}.${tenths % 10} $unit" }
+}
+
+priv fn picker_list(mut s: Picker, dir: str) needs { std.sys.Fs } {
+    let .Some(entries) = (try std.sys.Fs.list(dir)).ok() else { s.notice = "That folder can't be opened"; return }
+    s.dir = dir.clone()
+    s.notice = ""
+    s.replace = false
+    let kind = s.kind
+    let hidden = s.hidden
+    s.entries = entries.filter { e =>
+        visible_file(e.name, hidden) && (e.kind == .Dir || match kind {
+            .Text => !is_image_name(e.name) && !std.text.ascii_lower_str(e.name).ends_with(".pdf")
+            .Images => is_image_name(e.name)
+            .Pdf => std.text.ascii_lower_str(e.name).ends_with(".pdf")
+        })
+    }
+    std.sort.sort_by_key(mut s.entries.items.slice_mut(0, s.entries.len())) { e =>
+        let group = if e.kind == .Dir { "0" } else { "1" }
+        "$group${std.text.ascii_lower_str(e.name)}"
+    }
+}
+
+/// Opens the chooser in `near`'s folder, or the home folder when `near` is empty.
+priv fn picker_show(mut s: Picker, kind: PickKind, saving: bool, title: str, near: str, name: str) needs { std.sys.Env, std.sys.Fs } {
+    s.home = std.sys.Env.var("HOME") ?? "/"
+    s.kind = kind
+    s.saving = saving
+    s.title = title.clone()
+    s.name = name.clone()
+    s.open = true
+    let dir = if near.is_empty() { s.home.clone() } else { std.path.parent(near) ?? "/" }
+    picker_list(mut s, dir)
+}
+
+/// Applies `msg` and returns the path once one is chosen.
+priv fn picker_on(mut s: Picker, move msg: PickMsg) -> Option<str> needs { std.sys.Fs } {
+    match move msg {
+        .Folder { dir } => picker_list(mut s, dir)
+        .Hidden => { s.hidden = !s.hidden; picker_list(mut s, s.dir.clone()) }
+        .Name { value } => { s.name = move value; s.replace = false; s.notice = "" }
+        .Cancel => s.open = false
+        .File { path } => {
+            if !s.saving { s.open = false; return .Some(path) }
+            s.name = std.path.file_name(path) ?? ""
+            s.replace = false
+        }
+        .Accept => {
+            let name = s.name.trim()
+            if !s.saving {
+                let path = if name.starts_with("/") { name } else { std.path.join(s.dir, name) }
+                if name.is_empty() { s.notice = "Choose a file first"; return .None }
+                if !(std.sys.Fs.exists(path) ?? false) { s.notice = "No file has that name"; return .None }
+                s.open = false
+                return .Some(path)
+            }
+            if !valid_file_name(name) { s.notice = "Enter a file name without slashes"; return .None }
+            let path = std.path.join(s.dir, name)
+            if !s.replace && (std.sys.Fs.exists(path) ?? false) {
+                s.replace = true
+                s.notice = "$name already exists. Save again to replace it."
+                return .None
+            }
+            s.open = false
+            return .Some(path)
+        }
+    }
+    .None
+}
+
+/// A dimmed backdrop with a centred card; `w` and `h` are the card's largest size.
+@inline
+priv fn open_sheet<Msg>(mut v: ui.View<Msg>, k: Look, w: f32, h: f32, body: |mut ui.View<Msg>| -> ()) {
+    let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ui.Color.srgb(0u8, 0u8, 0u8, 0.55)), pad: ui.Insets.all(18.0) })
+    let card = v.style(ui.Style {
+        overlay: true, blocks_input: true, bg: .Some(k.surface), border: .Some(k.border), border_w: 1.0, radius: 12.0
+        clip_children: true, shadow_blur: 32.0, shadow_dy: 12.0, shadow_alpha: 0.45
+    })
+    let wide = v.width()
+    let high = v.height()
+    v.col("sheet", ui.Box { w: .Fixed(wide), h: .Fixed(high), align: .Center, justify: .Center, style: shade }) { mut v =>
+        let cw = std.f32.min(w, wide - 36.0)
+        let card_h: ui.Sizing = if h > 0.0 { .Fixed(std.f32.min(h, high - 36.0)) } else { .Hug }
+        v.col("card", ui.Box { w: .Fixed(cw), h: card_h, style: card }) { mut v => body(mut v) }
+    }
+}
+
+priv fn draw_picker<Msg>(s: Picker, k: Look, mut v: ui.View<Msg>, wrap: |move PickMsg| -> Msg) {
+    let bar = v.style(ui.Style { pad: ui.Insets.xy(16.0, 0.0) })
+    let pane = v.style(ui.Style { pad: ui.Insets.all(10.0), bg: .Some(k.bg.with_alpha(0.45)) })
+    let list_st = v.style(ui.Style { pad: ui.Insets.all(8.0) })
+    let title = ink_style(mut v, k.text, 14.5, ui.FACE_SEMIBOLD)
+    let face = ink_style(mut v, k.text, 13.0, ui.FACE_REGULAR)
+    let note = ink_style(mut v, if s.replace { k.amber } else { k.muted }, 12.0, ui.FACE_REGULAR)
+    let field = field_style(mut v, k)
+    open_sheet(mut v, k, 720.0, 500.0) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Fixed(48.0), align: .Center, gap: 10.0, style: bar }) { mut v =>
+            v.text("title", s.title, title)
+            v.space()
+            tool(mut v, k, "hidden", if s.hidden { "eye" } else { "eye-off" }, if s.hidden { "Hide hidden files" } else { "Show hidden files" }, s.hidden, true, wrap(.Hidden), .BelowLeft)
+            tool(mut v, k, "close", "close", "Close", false, true, wrap(.Cancel), .BelowLeft)
+        }
+        hairline(mut v, k, "line1")
+        v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.col("places", ui.Box { w: .Fixed(150.0), h: .Fill, gap: 2.0, style: pane }) { mut v =>
+                nav(mut v, k, "home", "home", "Home", s.dir == s.home, wrap(.Folder { dir: s.home.clone() }))
+                for place in ["Documents", "Projects", "Work", "Images", "Pictures", "Videos"] {
+                    let symbol = match place { "Images" | "Pictures" => "images", "Videos" => "video", "Projects" => "code", "Work" => "briefcase", _ => "file-text" }
+                    let dir = std.path.join(s.home, place)
+                    nav(mut v, k, place, symbol, place, s.dir == dir, wrap(.Folder { dir: dir.clone() }))
+                }
+                nav(mut v, k, "root", "cpu", "Computer", s.dir == "/", wrap(.Folder { dir: "/" }))
+            }
+            v.col("files", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.row("where", ui.Box { w: .Fill, h: .Fixed(42.0), align: .Center, gap: 8.0, style: list_st }) { mut v =>
+                    tool(mut v, k, "up", "arrow-up", "Up one folder", false, s.dir != "/", wrap(.Folder { dir: std.path.parent(s.dir) ?? "/" }))
+                    v.text_box("dir", if s.dir == s.home { "Home" } else { s.dir.replace(s.home, "Home") }, .Fill, .Hug, face)
+                }
+                if s.entries.is_empty() { empty_note(mut v, k, "folder-open", "Nothing here", "No matching files in this folder") }
+                else {
+                    v.scroll("scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        v.col("rows", ui.Box { w: .Fill, style: list_st }) { mut v =>
+                            for e in s.entries {
+                                let folder = e.kind == .Dir
+                                let path = std.path.join(s.dir, e.name)
+                                let active = !folder && s.saving && e.name == s.name
+                                nav(mut v, k, "e-${e.name}", file_symbol(e.name, folder), truncate_label(e.name, 62), active,
+                                    wrap(if folder { .Folder { dir: path } } else { .File { path: path } }))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        hairline(mut v, k, "line2")
+        if !s.notice.is_empty() {
+            v.row("note", ui.Box { w: .Fill, h: .Fixed(28.0), align: .End, style: bar }) { mut v => v.text("notice", s.notice, note) }
+        }
+        v.row("foot", ui.Box { w: .Fill, h: .Fixed(56.0), align: .Center, gap: 8.0, style: bar }) { mut v =>
+            v.field("name", if s.saving { "File name" } else { "Name or full path" }, s.name, ui.FieldSpec { style: field, h: .Fixed(32.0) }, { move value => wrap(.Name { value: move value }) })
+            v.on_key(.Enter, ui.Mods {}, wrap(.Accept))
+            push(mut v, k, "cancel", "", "Cancel", .Plain, wrap(.Cancel))
+            push(mut v, k, "ok", "", if s.replace { "Replace" } else if s.saving { "Save" } else { "Open" }, .Primary, wrap(.Accept))
+        }
+    }
+    v.key(.Escape, ui.Mods {}, wrap(.Cancel))
+}

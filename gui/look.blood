@@ -1,0 +1,420 @@
+/// The shared look of every hemOS app: colours, icons, buttons, bars and dialogs.
+namespace hemos_gui
+
+/// One theme's colours, resolved once per frame.
+@derive(Copy)
+priv struct Look {
+    bg: ui.Color
+    surface: ui.Color
+    raised: ui.Color
+    hover: ui.Color
+    press: ui.Color
+    border: ui.Color
+    text: ui.Color
+    muted: ui.Color
+    accent: ui.Color
+    on_accent: ui.Color
+    green: ui.Color
+    amber: ui.Color
+    blue: ui.Color
+    violet: ui.Color
+    light: bool
+}
+
+priv fn hex_luma(hex: str) -> f32 {
+    let rgb = (std.num.parse_u64_radix(hex[1..hex.len()], 16u8) ?? 0).to_u32()
+    let r = ((rgb >> 16u32) & 255u32).to_f32()
+    let g = ((rgb >> 8u32) & 255u32).to_f32()
+    let b = (rgb & 255u32).to_f32()
+    (r * 0.299 + g * 0.587 + b * 0.114) / 255.0
+}
+
+priv fn look_of(p: hemos.ThemePalette) -> Look {
+    let light = hex_luma(p.bg) > 0.5
+    let bg = theme_color(p.bg)
+    let surface = theme_color(p.surface)
+    let text = theme_color(p.text)
+    let accent = theme_color(p.accent)
+    Look {
+        bg, surface, text, accent, light
+        raised: ui.Color.over_srgb(surface, text, if light { 0.05 } else { 0.06 })
+        hover: ui.Color.over_srgb(surface, text, 0.08)
+        press: ui.Color.over_srgb(surface, text, 0.14)
+        border: theme_color(p.border)
+        muted: theme_color(p.muted)
+        on_accent: if hex_luma(p.accent) > 0.55 { ui.Color.from_rgb(0x0b0c0eu32, 1.0) } else { ui.Color.from_rgb(0xffffffu32, 1.0) }
+        green: theme_color(p.green)
+        amber: theme_color(p.amber)
+        blue: theme_color(p.blue)
+        violet: theme_color(p.violet)
+    }
+}
+
+/// Line icons on a 24 by 24 grid. `M`/`L` move and draw, `Q` curves through a control point,
+/// `Z` closes, `O` is a circle (cx cy r), `R` a rounded box (x y w h r) and `D` a dot.
+priv fn icon_path(name: str) -> str {
+    match name {
+        "new" => "M 13 3 L 6 3 L 5 4 L 5 20 L 6 21 L 18 21 L 19 20 L 19 9 L 13 3 L 13 9 L 19 9 M 12 12 L 12 18 M 9 15 L 15 15"
+        "file" => "M 13 3 L 6 3 L 5 4 L 5 20 L 6 21 L 18 21 L 19 20 L 19 9 L 13 3 L 13 9 L 19 9"
+        "file-text" => "M 13 3 L 6 3 L 5 4 L 5 20 L 6 21 L 18 21 L 19 20 L 19 9 L 13 3 L 13 9 L 19 9 M 9 13 L 15 13 M 9 17 L 15 17"
+        "code" => "M 8 7 L 3 12 L 8 17 M 16 7 L 21 12 L 16 17 M 13.5 5 L 10.5 19"
+        "folder" => "M 3 7 L 3 18 Q 3 20 5 20 L 19 20 Q 21 20 21 18 L 21 9 Q 21 7 19 7 L 12 7 L 10 4 L 5 4 Q 3 4 3 6 Z"
+        "folder-open" => "M 3 19 L 3 6 Q 3 4 5 4 L 9 4 L 11 7 L 17 7 Q 19 7 19 9 L 19 10 M 3 19 L 6 10.5 L 22 10.5 L 19 19 L 3 19"
+        "folder-plus" => "M 3 7 L 3 18 Q 3 20 5 20 L 19 20 Q 21 20 21 18 L 21 9 Q 21 7 19 7 L 12 7 L 10 4 L 5 4 Q 3 4 3 6 Z M 12 10.5 L 12 16.5 M 9 13.5 L 15 13.5"
+        "save" => "M 5 3 L 16 3 L 21 8 L 21 19 Q 21 21 19 21 L 5 21 Q 3 21 3 19 L 3 5 Q 3 3 5 3 M 7 21 L 7 13 L 17 13 L 17 21 M 7 3 L 7 8 L 14 8"
+        "save-as" => "M 11 20 L 5 20 Q 3 20 3 18 L 3 5 Q 3 3 5 3 L 15 3 L 20 8 L 20 10 M 7 3 L 7 8 L 14 8 M 7 20 L 7 13 L 12 13 M 14 21 L 14.5 18 L 20 12.5 L 22 14.5 L 16.5 20.5 Z"
+        "undo" => "M 8 4 L 3.5 8.5 L 8 13 M 3.5 8.5 L 14 8.5 Q 20.5 8.5 20.5 14 Q 20.5 19.5 14 19.5 L 10 19.5"
+        "redo" => "M 16 4 L 20.5 8.5 L 16 13 M 20.5 8.5 L 10 8.5 Q 3.5 8.5 3.5 14 Q 3.5 19.5 10 19.5 L 14 19.5"
+        "search" => "O 10.5 10.5 6.5 M 15.5 15.5 L 21 21"
+        "replace" => "M 4 8 L 17 8 M 13 4 L 17 8 L 13 12 M 20 16 L 7 16 M 11 12 L 7 16 L 11 20"
+        "plus" => "M 12 5 L 12 19 M 5 12 L 19 12"
+        "minus" => "M 5 12 L 19 12"
+        "zoom-in" => "O 10.5 10.5 6.5 M 15.5 15.5 L 21 21 M 10.5 7.5 L 10.5 13.5 M 7.5 10.5 L 13.5 10.5"
+        "zoom-out" => "O 10.5 10.5 6.5 M 15.5 15.5 L 21 21 M 7.5 10.5 L 13.5 10.5"
+        "close" => "M 6 6 L 18 18 M 18 6 L 6 18"
+        "check" => "M 4.5 12.5 L 9.5 17.5 L 19.5 6.5"
+        "left" => "M 15 5 L 8 12 L 15 19"
+        "right" => "M 9 5 L 16 12 L 9 19"
+        "up" => "M 5 15 L 12 8 L 19 15"
+        "down" => "M 5 9 L 12 16 L 19 9"
+        "arrow-up" => "M 12 20 L 12 4 M 5 11 L 12 4 L 19 11"
+        "wrap" => "M 3 6 L 21 6 M 3 12 L 17 12 Q 21 12 21 15 Q 21 18 17 18 L 12 18 M 15 15 L 12 18 L 15 21 M 3 18 L 8 18"
+        "rotate-right" => "M 20 4 L 20 9.5 L 14.5 9.5 M 20 9.5 Q 17.5 4.5 12 4.5 Q 4.5 4.5 4.5 12 Q 4.5 19.5 12 19.5 Q 18 19.5 19.3 14"
+        "rotate-left" => "M 4 4 L 4 9.5 L 9.5 9.5 M 4 9.5 Q 6.5 4.5 12 4.5 Q 19.5 4.5 19.5 12 Q 19.5 19.5 12 19.5 Q 6 19.5 4.7 14"
+        "flip-h" => "M 12 3 L 12 21 M 9 7 L 3 18 L 9 18 Z M 15 7 L 21 18 L 15 18 Z"
+        "flip-v" => "M 3 12 L 21 12 M 7 9 L 18 3 L 18 9 Z M 7 15 L 18 21 L 18 15 Z"
+        "crop" => "M 7 2 L 7 17 L 22 17 M 2 7 L 17 7 L 17 22"
+        "adjust" => "M 4 7 L 12 7 M 18 7 L 20 7 O 15 7 2.5 M 4 17 L 6 17 M 12 17 L 20 17 O 9 17 2.5"
+        "filters" => "O 9 9 5.5 O 15 9 5.5 O 12 14.5 5.5"
+        "pen" => "M 4 20 L 5 15.5 L 16.5 4 L 20 7.5 L 8.5 19 Z M 14 6.5 L 17.5 10"
+        "fit" => "M 4 9 L 4 4 L 9 4 M 15 4 L 20 4 L 20 9 M 20 15 L 20 20 L 15 20 M 9 20 L 4 20 L 4 15"
+        "actual" => "R 3 5 18 14 2 M 8 9 L 8 15 M 16 9 L 16 15 D 12 10.5 D 12 13.5"
+        "image" => "R 3 4 18 16 2 O 8.5 9 1.5 M 3.5 18 L 9.5 12.5 L 13 16 L 16 13.5 L 20.5 17.5"
+        "images" => "R 7 3 14 13 2 M 17 20 L 5 20 Q 3 20 3 18 L 3 8 O 11.5 7.5 1.3 M 8 15 L 12.5 11 L 20 15.5"
+        "wallpaper" => "R 3 4 18 12 2 M 9 20 L 15 20 M 12 16 L 12 20 M 3.5 14 L 8 9.5 L 11.5 12.5 L 14.5 10 L 20.5 14.5"
+        "share" => "M 12 3 L 12 15 M 7.5 7 L 12 3 L 16.5 7 M 5 12 L 5 19 Q 5 21 7 21 L 17 21 Q 19 21 19 19 L 19 12"
+        "compress" => "M 9 3 L 9 9 L 3 9 M 15 3 L 15 9 L 21 9 M 9 21 L 9 15 L 3 15 M 15 21 L 15 15 L 21 15"
+        "trash" => "M 4 6.5 L 20 6.5 M 9 6.5 L 9 4 L 15 4 L 15 6.5 M 6 6.5 L 7 20 Q 7 21 8 21 L 16 21 Q 17 21 17 20 L 18 6.5 M 10 10.5 L 10 17 M 14 10.5 L 14 17"
+        "home" => "M 3.5 11 L 12 4 L 20.5 11 M 6 9.5 L 6 20 L 18 20 L 18 9.5 M 10 20 L 10 14 L 14 14 L 14 20"
+        "briefcase" => "R 3 7.5 18 12.5 2 M 9 7.5 L 9 4 L 15 4 L 15 7.5 M 3 13 L 21 13"
+        "video" => "R 3 6 12.5 12 2 M 15.5 11 L 21 7.5 L 21 16.5 L 15.5 13"
+        "download" => "M 12 3 L 12 15 M 7.5 11 L 12 15.5 L 16.5 11 M 4 20 L 20 20"
+        "eye" => "M 2.5 12 Q 12 1.5 21.5 12 Q 12 22.5 2.5 12 O 12 12 2.7"
+        "eye-off" => "M 2.5 12 Q 12 1.5 21.5 12 Q 12 22.5 2.5 12 M 4 20 L 20 4"
+        "grid" => "R 4 4 6.5 6.5 1.5 R 13.5 4 6.5 6.5 1.5 R 4 13.5 6.5 6.5 1.5 R 13.5 13.5 6.5 6.5 1.5"
+        "list" => "M 9 6 L 20 6 M 9 12 L 20 12 M 9 18 L 20 18 D 4.5 6 D 4.5 12 D 4.5 18"
+        "copy" => "R 8.5 8.5 12 12 2 M 15.5 8.5 L 15.5 5.5 Q 15.5 3.5 13.5 3.5 L 5.5 3.5 Q 3.5 3.5 3.5 5.5 L 3.5 13.5 Q 3.5 15.5 5.5 15.5 L 8.5 15.5"
+        "cut" => "O 6 6.5 2.7 O 6 17.5 2.7 M 8.3 8 L 20 17 M 8.3 16 L 20 7"
+        "paste" => "R 5 4.5 14 16.5 2 R 9 2.5 6 4 1 M 9 12 L 15 12 M 9 16 L 15 16"
+        "archive" => "R 3 4 18 5 1 M 5 9 L 5 20 L 19 20 L 19 9 M 10 13 L 14 13"
+        "refresh" => "M 20 4 L 20 9.5 L 14.5 9.5 M 20 9.5 Q 17.5 4.5 12 4.5 Q 4.5 4.5 4.5 12 Q 4.5 19.5 12 19.5 Q 18 19.5 19.3 14"
+        "wifi" => "M 2.5 9.5 Q 12 1.5 21.5 9.5 M 6 13.3 Q 12 8 18 13.3 M 9 16.8 Q 12 14.3 15 16.8 D 12 19.8"
+        "bluetooth" => "M 7 7.5 L 17 16.5 L 12 21 L 12 3 L 17 7.5 L 7 16.5"
+        "battery" => "R 2.5 7.5 16.5 9 2 M 21.5 10.5 L 21.5 13.5 M 6 10.5 L 6 13.5 M 9.3 10.5 L 9.3 13.5 M 12.6 10.5 L 12.6 13.5"
+        "sound" => "M 4 9.5 L 4 14.5 L 7.5 14.5 L 12 18.5 L 12 5.5 L 7.5 9.5 Z M 15.5 9 Q 18 12 15.5 15 M 18 6.5 Q 22.5 12 18 17.5"
+        "mute" => "M 4 9.5 L 4 14.5 L 7.5 14.5 L 12 18.5 L 12 5.5 L 7.5 9.5 Z M 16 9.5 L 21 14.5 M 21 9.5 L 16 14.5"
+        "display" => "R 3 4 18 12 2 M 9 20 L 15 20 M 12 16 L 12 20"
+        "power" => "M 12 3 L 12 11.5 M 7.5 6 Q 4 8.5 4 13 Q 4 20.5 12 20.5 Q 20 20.5 20 13 Q 20 8.5 16.5 6"
+        "restart" => "M 20 4 L 20 9.5 L 14.5 9.5 M 20 9.5 Q 17.5 4.5 12 4.5 Q 4.5 4.5 4.5 12 Q 4.5 19.5 12 19.5 Q 18 19.5 19.3 14"
+        "settings" => "O 12 12 3 O 12 12 7 M 12 2.5 L 12 5 M 12 19 L 12 21.5 M 2.5 12 L 5 12 M 19 12 L 21.5 12 M 5.3 5.3 L 7 7 M 17 17 L 18.7 18.7 M 5.3 18.7 L 7 17 M 17 7 L 18.7 5.3"
+        "bar" => "R 3 4 18 16 2 M 3 15.5 L 21 15.5 M 6.5 17.8 L 9.5 17.8"
+        "pin" => "M 9 3 L 15 3 L 14.5 10 L 18 14 L 6 14 L 9.5 10 Z M 12 14 L 12 21"
+        "terminal" => "R 3 4 18 16 2 M 7 9 L 10.5 12 L 7 15 M 12.5 15.5 L 17 15.5"
+        "package" => "M 12 3 L 20 7.5 L 20 16.5 L 12 21 L 4 16.5 L 4 7.5 Z M 4 7.5 L 12 12 L 20 7.5 M 12 12 L 12 21"
+        "key" => "O 8 15.5 4.5 M 11.3 12.3 L 20 3.5 M 16.5 7 L 19.5 10"
+        "branch" => "O 6 5.5 2.3 O 6 18.5 2.3 O 18 8 2.3 M 6 7.8 L 6 16.2 M 18 10.3 Q 18 14 12 14 Q 6 14 6 16.2"
+        "cloud" => "M 7 19 Q 2.5 19 2.5 14.8 Q 2.5 11 6.5 10.6 Q 8 5 13 5 Q 18 5 18.5 10.5 Q 21.5 11 21.5 14.7 Q 21.5 19 17 19 Z"
+        "calendar" => "R 3.5 5 17 16 2 M 3.5 10 L 20.5 10 M 8 2.8 L 8 7 M 16 2.8 L 16 7"
+        "cpu" => "R 6 6 12 12 2 R 10 10 4 4 0.5 M 9 2.5 L 9 6 M 15 2.5 L 15 6 M 9 18 L 9 21.5 M 15 18 L 15 21.5 M 2.5 9 L 6 9 M 2.5 15 L 6 15 M 18 9 L 21.5 9 M 18 15 L 21.5 15"
+        "memory" => "R 2.5 7 19 10 1.5 M 7 10.5 L 7 13.5 M 12 10.5 L 12 13.5 M 17 10.5 L 17 13.5 M 6 17 L 6 20 M 12 17 L 12 20 M 18 17 L 18 20"
+        "clock" => "O 12 12 9 M 12 6.5 L 12 12 L 16 14.5"
+        "spark" => "M 12 3 Q 12.5 11.5 21 12 Q 12.5 12.5 12 21 Q 11.5 12.5 3 12 Q 11.5 11.5 12 3"
+        "user" => "O 12 8 4 M 4 21 Q 4 14.5 12 14.5 Q 20 14.5 20 21"
+        "lock" => "R 5 10.5 14 10 2 M 8 10.5 L 8 7.5 Q 8 3.5 12 3.5 Q 16 3.5 16 7.5 L 16 10.5"
+        "info" => "O 12 12 9 M 12 11 L 12 16.5 D 12 7.7"
+        "warning" => "M 12 3.5 L 22 20.5 L 2 20.5 Z M 12 10 L 12 15 D 12 17.8"
+        "bold" => "M 7 4.5 L 7 19.5 L 13.5 19.5 Q 17.5 19.5 17.5 15.7 Q 17.5 12 13.5 12 L 7 12 M 13 12 Q 16.5 12 16.5 8.3 Q 16.5 4.5 13 4.5 L 7 4.5"
+        "italic" => "M 10 4.5 L 18 4.5 M 6 19.5 L 14 19.5 M 14 4.5 L 10 19.5"
+        "link" => "M 10 14 L 14 10 M 8 11 L 5.5 13.5 Q 3 16.5 5.3 18.7 Q 7.5 21 10.5 18.5 L 13 16 M 11 8 L 13.5 5.5 Q 16.5 3 18.7 5.3 Q 21 7.5 18.5 10.5 L 16 13"
+        "heading" => "M 6 4.5 L 6 19.5 M 18 4.5 L 18 19.5 M 6 12 L 18 12"
+        "more" => "D 5 12 D 12 12 D 19 12"
+        "backspace" => "M 8 5 L 21 5 L 21 19 L 8 19 L 2.5 12 Z M 11.5 9 L 17 15 M 17 9 L 11.5 15"
+        "book" => "M 12 6.5 Q 8 3.5 3 4.5 L 3 18.5 Q 8 17.5 12 20.5 Q 16 17.5 21 18.5 L 21 4.5 Q 16 3.5 12 6.5 L 12 20.5"
+        _ => "R 4 4 16 16 3"
+    }
+}
+
+priv fn paint_icon(mut c: ui.canvas.Ctx, name: str, x: f32, y: f32, size: f32, ink: ui.Color, width: f32) {
+    let path = icon_path(name)
+    let k = size / 24.0
+    let st = ui.canvas.StrokeStyle { width, ink, caps: ui.CAP_ROUND }
+    let n: [f32; 8] = [0.0; 8]
+    let have: u64 = 0
+    let op = 32u8
+    let pen = ui.canvas.Pt.new(0.0, 0.0)
+    let start = pen
+    let bytes: [u8] = path
+    let i: u64 = 0
+    while i <= bytes.len() {
+        let end = i == bytes.len()
+        let ch = if end { 32u8 } else { bytes[i] }
+        if !end && ch >= 48u8 && ch <= 57u8 {
+            // One number, with an optional fraction.
+            let value: f32 = 0.0
+            let scale: f32 = 0.0
+            while i < bytes.len() && bytes[i] != 32u8 {
+                if bytes[i] == 46u8 { scale = 1.0 }
+                else {
+                    value = value * 10.0 + (bytes[i] - 48u8).to_f32()
+                    scale *= 10.0
+                }
+                i += 1
+            }
+            if have < 8 { n[have] = if scale > 0.0 { value / scale } else { value }; have += 1 }
+            let need: u64 = if op == 77u8 || op == 76u8 || op == 68u8 { 2 } else if op == 79u8 { 3 } else if op == 81u8 { 4 } else { 5 }
+            if have == need {
+                let p = ui.canvas.Pt.new(x + n[0] * k, y + n[1] * k)
+                if op == 77u8 { pen = p; start = p }
+                if op == 76u8 { c.line(pen, p, st); pen = p }
+                if op == 68u8 { c.line(p, ui.canvas.Pt.new(p.x + 0.01, p.y), ui.canvas.StrokeStyle { width: width * 1.7, ..st }) }
+                if op == 79u8 { c.arc(p, n[2] * k, 0.0, 6.2831855, st) }
+                if op == 81u8 {
+                    let to = ui.canvas.Pt.new(x + n[2] * k, y + n[3] * k)
+                    c.quad_bezier(pen, p, to, st)
+                    pen = to
+                }
+                if op == 82u8 {
+                    let r = n[4] * k
+                    let right = p.x + n[2] * k
+                    let bottom = p.y + n[3] * k
+                    c.line(ui.canvas.Pt.new(p.x + r, p.y), ui.canvas.Pt.new(right - r, p.y), st)
+                    c.line(ui.canvas.Pt.new(right, p.y + r), ui.canvas.Pt.new(right, bottom - r), st)
+                    c.line(ui.canvas.Pt.new(right - r, bottom), ui.canvas.Pt.new(p.x + r, bottom), st)
+                    c.line(ui.canvas.Pt.new(p.x, bottom - r), ui.canvas.Pt.new(p.x, p.y + r), st)
+                    let q: f32 = 1.5707964
+                    c.arc(ui.canvas.Pt.new(right - r, bottom - r), r, 0.0, q, st)
+                    c.arc(ui.canvas.Pt.new(p.x + r, bottom - r), r, q, q * 2.0, st)
+                    c.arc(ui.canvas.Pt.new(p.x + r, p.y + r), r, q * 2.0, q * 3.0, st)
+                    c.arc(ui.canvas.Pt.new(right - r, p.y + r), r, q * 3.0, q * 4.0, st)
+                }
+                have = 0
+            }
+        } else if !end && ch >= 65u8 && ch <= 90u8 {
+            op = ch
+            have = 0
+            if ch == 90u8 { c.line(pen, start, st); pen = start }
+        }
+        i += 1
+    }
+}
+
+/// A decorative line icon `size` points square.
+priv fn icon<Msg>(mut v: ui.View<Msg>, key: str, name: str, size: f32, ink: ui.Color) {
+    let width = std.f32.max(1.3, size * 0.078)
+    v.canvas_static(key, ui.Size { w: size, h: size }, { mut c => paint_icon(mut c, name, 0.0, 0.0, size, ink, width) })
+    v.decorative()
+}
+
+priv fn ink_style<Msg>(mut v: ui.View<Msg>, ink: ui.Color, size: f32, face: u8) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ink), font: ui.Font { size_pt: size, face, explicit_face: true } })
+}
+
+/// Where a button's hover label appears.
+@derive(Copy, Eq)
+priv enum Tip { Below, BelowLeft, Above }
+
+/// A square icon button with a hover label.
+priv fn tool<Msg>(mut v: ui.View<Msg>, k: Look, key: str, symbol: str, label: str, active: bool, enabled: bool, move msg: Msg, tip: Tip = .Below) {
+    let clear = ui.Color.clear()
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        bg: .Some(if active { ui.Color.over_srgb(k.surface, k.accent, 0.2) } else { clear })
+        hover_bg: .Some(if !enabled { clear } else if active { ui.Color.over_srgb(k.surface, k.accent, 0.28) } else { k.hover })
+        pressed_bg: .Some(if enabled { k.press } else { clear })
+        radius: 7.0
+        opacity: if enabled { 1.0 } else { 0.32 }
+        pad: ui.Insets.all(7.0)
+        focus_for: id
+    })
+    let hovered = v.is_hovered(id)
+    v.stack(key, ui.Box { style: st, w: .Fixed(32.0), h: .Fixed(32.0) }) { mut v =>
+        if enabled { v.on_click(move msg) }
+        v.describe_label(label)
+        icon(mut v, "icon", symbol, 18.0, if active { k.accent } else { k.text })
+        if hovered && enabled {
+            let text = ui.Font { size_pt: 11.5, face: ui.FACE_MEDIUM, explicit_face: true }
+            let width = v.measure_text(label, text) + 18.0
+            let left = match tip { .BelowLeft => 25.0 - width, _ => 9.0 - width * 0.5 }
+            let place = v.style(ui.Style { overlay: true, blocks_input: false, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 } })
+            v.stack("tip", ui.Box { w: .Fixed(width), h: .Fixed(26.0), style: place }) { mut v =>
+                v.decorative()
+                tip_chip(mut v, k, label, left, if tip == .Above { -38.0 } else { 31.0 }, width, text)
+            }
+        }
+    }
+}
+
+priv fn tip_chip<Msg>(mut v: ui.View<Msg>, k: Look, label: str, x: f32, y: f32, width: f32, font: ui.Font) {
+    v.col("chip", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, width, 25.0), fill: k.text, radius: 6.0 })
+        let _ = v.paint_text(label, ui.PaintText { at: ui.Rect.new(x + 9.0, y + 5.0, width, 16.0), color: k.bg, font })
+    }
+}
+
+@derive(Copy, Eq)
+priv enum Push { Primary, Plain, Ghost, Danger }
+
+/// A labelled button; `symbol` may be empty.
+priv fn push<Msg>(mut v: ui.View<Msg>, k: Look, key: str, symbol: str, label: str, kind: Push, move msg: Msg, fill: bool = false) {
+    let (bg, ink, edge) = match kind {
+        .Primary => (k.accent, k.on_accent, ui.Color.clear())
+        .Plain => (k.raised, k.text, k.border)
+        .Ghost => (ui.Color.clear(), k.text, ui.Color.clear())
+        .Danger => (ui.Color.over_srgb(k.surface, ui.Color.from_rgb(0xe5484du32, 1.0), 0.16), ui.Color.from_rgb(if k.light { 0xb4232au32 } else { 0xff8a8cu32 }, 1.0), ui.Color.from_rgb(0xe5484du32, 0.4))
+    }
+    let under = if kind == .Ghost { k.surface } else { bg }
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(ui.Color.over_srgb(under, ink, 0.09))
+        pressed_bg: .Some(ui.Color.over_srgb(under, ink, 0.17))
+        border: .Some(edge)
+        border_w: if kind == .Plain || kind == .Danger { 1.0 } else { 0.0 }
+        radius: 7.0
+        pad: ui.Insets.xy(if symbol.is_empty() { 14.0 } else { 11.0 }, 0.0)
+        focus_for: id
+    })
+    let label_st = ink_style(mut v, ink, 13.0, ui.FACE_MEDIUM)
+    v.row(key, ui.Box { style: st, w: if fill { .Fill } else { .Hug }, h: .Fixed(32.0), gap: 7.0, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(move msg)
+        v.describe_label(label)
+        if !symbol.is_empty() { icon(mut v, "icon", symbol, 15.0, ink) }
+        v.text("label", label, label_st)
+    }
+}
+
+/// One choice in a row of choices.
+priv fn chip<Msg>(mut v: ui.View<Msg>, k: Look, key: str, label: str, active: bool, move msg: Msg, fill: bool = false) {
+    let bg = if active { ui.Color.over_srgb(k.surface, k.accent, 0.2) } else { k.raised }
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(ui.Color.over_srgb(bg, k.text, 0.08))
+        pressed_bg: .Some(ui.Color.over_srgb(bg, k.text, 0.14))
+        border: .Some(if active { k.accent } else { k.border })
+        border_w: 1.0
+        radius: 7.0
+        pad: ui.Insets.xy(12.0, 0.0)
+        focus_for: id
+    })
+    let label_st = ink_style(mut v, k.text, 12.5, ui.FACE_MEDIUM)
+    v.row(key, ui.Box { style: st, w: if fill { .Fill } else { .Hug }, h: .Fixed(30.0), align: .Center, justify: .Center }) { mut v =>
+        v.on_click(move msg)
+        v.describe(if active { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+        v.describe_label(label)
+        v.text("label", label, label_st)
+    }
+}
+
+/// A sidebar or list entry with an icon.
+priv fn nav<Msg>(mut v: ui.View<Msg>, k: Look, key: str, symbol: str, label: str, active: bool, move msg: Msg) {
+    let bg = if active { ui.Color.over_srgb(k.surface, k.accent, 0.17) } else { ui.Color.clear() }
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        bg: .Some(bg)
+        hover_bg: .Some(if active { ui.Color.over_srgb(k.surface, k.accent, 0.24) } else { k.hover })
+        pressed_bg: .Some(k.press)
+        radius: 7.0
+        pad: ui.Insets.xy(10.0, 0.0)
+        focus_for: id
+    })
+    let label_st = ink_style(mut v, k.text, 13.0, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+    v.row(key, ui.Box { style: st, w: .Fill, h: .Fixed(33.0), gap: 10.0, align: .Center }) { mut v =>
+        v.on_click(move msg)
+        v.describe_label(label)
+        icon(mut v, "icon", symbol, 16.0, if active { k.accent } else { k.muted })
+        v.text("label", label, label_st)
+    }
+}
+
+priv fn hairline<Msg>(mut v: ui.View<Msg>, k: Look, key: str) {
+    let st = v.style(ui.Style { bg: .Some(k.border) })
+    v.col(key, ui.Box { w: .Fill, h: .Fixed(1.0), style: st }) { mut v => v.decorative() }
+}
+
+priv fn divider<Msg>(mut v: ui.View<Msg>, k: Look, key: str) {
+    let st = v.style(ui.Style { bg: .Some(k.border) })
+    v.col(key, ui.Box { w: .Fixed(1.0), h: .Fixed(20.0), style: st }) { mut v => v.decorative() }
+    v.margin_x(5.0, 5.0)
+}
+
+priv fn bar_style<Msg>(mut v: ui.View<Msg>, k: Look) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(k.surface), pad: ui.Insets.xy(10.0, 0.0) })
+}
+
+priv fn field_style<Msg>(mut v: ui.View<Msg>, k: Look) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(k.bg)
+        border: .Some(k.border)
+        border_w: 1.0
+        radius: 7.0
+        color: .Some(k.text)
+        caret_ink: .Some(k.accent)
+        font: ui.Font { size_pt: 13.0 }
+        pad: ui.Insets.xy(10.0, 7.0)
+    })
+}
+
+priv fn caption<Msg>(mut v: ui.View<Msg>, k: Look, key: str, label: str) {
+    let st = ink_style(mut v, k.muted, 11.5, ui.FACE_MEDIUM)
+    v.text(key, label, st)
+}
+
+/// A centred message for a window or panel with nothing in it yet.
+priv fn empty_note<Msg>(mut v: ui.View<Msg>, k: Look, symbol: str, title: str, detail: str) {
+    v.col("empty", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+        icon(mut v, "art", symbol, 44.0, k.muted.with_alpha(0.55))
+        let title_st = ink_style(mut v, k.text, 16.0, ui.FACE_SEMIBOLD)
+        let detail_st = ink_style(mut v, k.muted, 13.0, ui.FACE_REGULAR)
+        v.text("title", title, title_st)
+        v.text("detail", detail, detail_st)
+    }
+}
+
+/// Runs `hemOS`'s shortcuts whether the host reports Ctrl as `ctrl` or, as on Linux, as `cmd`.
+priv fn ctrl_key<Msg: std.Clone>(mut v: ui.View<Msg>, ch: u32, shift: bool, move msg: Msg) {
+    v.key(.Char { ch }, ui.Mods { ctrl: true, shift }, msg.clone())
+    v.key(.Char { ch }, ui.Mods { cmd: true, shift }, move msg)
+}
+
+/// A labelled slider. `send` also gets whether the drag just began.
+@inline
+priv fn slider<Msg>(mut v: ui.View<Msg>, k: Look, key: str, label: str, shown: str, value: f32, lo: f32, hi: f32, width: f32, send: |f32, bool| -> Msg) {
+    let name = ink_style(mut v, k.text, 12.5, ui.FACE_REGULAR)
+    let amount = ink_style(mut v, k.muted, 12.0, ui.FACE_MEDIUM)
+    let ratio = std.f32.max(0.0, std.f32.min(1.0, (value - lo) / (hi - lo)))
+    v.col(key, ui.Box { w: .Fixed(width), h: .Hug, gap: 1.0 }) { mut v =>
+        if !label.is_empty() {
+            v.row("head", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.text("name", label, name)
+                v.space()
+                v.text("amount", shown, amount)
+            }
+        }
+        let lit = v.is_hovered(v.scope_id().child("track"))
+        v.col("track", ui.Box { w: .Fixed(width), h: .Fixed(24.0) }) { mut v =>
+            v.describe_label(label)
+            v.on_drag({ e =>
+                if e.kind is .Cancel || e.kind is .End { return .None }
+                let at = std.f32.max(0.0, std.f32.min(1.0, (e.x - e.rect.x - 7.0) / (e.rect.w - 14.0)))
+                .Some(send(lo + at * (hi - lo), e.kind is .Start))
+            })
+            let x = 7.0 + (width - 14.0) * ratio
+            let zero = if lo < 0.0 { width * (-lo / (hi - lo)) } else { 0.0 }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 10.0, width, 4.0), fill: ui.Color.over_srgb(k.surface, k.text, 0.16), radius: 2.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(std.f32.min(x, zero), 10.0, (x - zero).abs(), 4.0), fill: k.accent, radius: 2.0 })
+            let r: f32 = if lit { 8.0 } else { 7.0 }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - r, 12.0 - r, r * 2.0, r * 2.0), fill: ui.Color.from_rgb(0xffffffu32, 1.0), radius: r, border_w: 1.0, border_color: ui.Color.over_srgb(k.surface, k.text, 0.3) })
+        }
+    }
+}

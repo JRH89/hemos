@@ -438,7 +438,7 @@ priv fn dispatch_gui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, s
         if args[0] == "text" { return run_editor(path) }
         if args[0] == "calculator" { return run_essentials(.Calculator, path) }
         if args[0] == "screenshot-notice" { return run_screenshot_notice(path, args.len() > 2 && args[2] == "copied") }
-        if args[0] == "image" { return run_media(false, path, false) }
+        if args[0] == "image" { return run_pictures(path) }
         if args[0] == "pdf" { return run_media(true, path, false) }
         if args[0] == "desktop-pins" { return run_pin_manager(false) }
         if args[0] == "desktop-shortcuts" { return run_desktop_pins() }

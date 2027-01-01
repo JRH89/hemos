@@ -1,0 +1,908 @@
+/// The image viewer and editor: zoom, folder strip, crop, colour, filters and drawing.
+namespace hemos_gui
+
+/// Longest edge of the picture shown while editing; saving uses the full-size original.
+priv const PREVIEW_SIDE: u32 = 2048u32
+priv const STRIP_H: f32 = 84.0
+priv const PANEL_W: f32 = 252.0
+priv const INKS: [u32; 8] = [0xe5484du32, 0xf5a524u32, 0xffd60au32, 0x30a46cu32, 0x3b82f6u32, 0x8e4ec6u32, 0xffffffu32, 0x111113u32]
+/// Width over height for each crop shape; 0 is free and -1 keeps the picture's own.
+priv const SHAPES: [(str, f32); 7] = [("Free", 0.0), ("Original", -1.0), ("Square", 1.0), ("4:3", 1.3333334), ("3:2", 1.5), ("16:9", 1.7777778), ("9:16", 0.5625)]
+
+@derive(Copy, Eq)
+priv enum PicCmd {
+    Open, Save, Undo, Redo, Left, Right, FlipH, FlipV
+    Crop, Adjust, Filters, Draw, ApplyCrop, CancelTool, ResetTone
+    Fit, Actual, ZoomIn, ZoomOut, Previous, Next
+    Smaller, Wallpaper, Revert, PromptSave, PromptDiscard, PromptCancel, Close
+}
+
+@derive(Copy, Eq)
+priv enum PicTool { View, Crop, Adjust, Filters, Draw }
+
+@derive(Copy, Eq)
+priv enum ToneField { Bright, Contrast, Color, Warm, Shadows, Lights, Fade }
+
+@derive(Eq)
+priv enum PicMsg {
+    Do { cmd: PicCmd }
+    Down { x: f32, y: f32, clicks: u32 }
+    Move { x: f32, y: f32 }
+    Release
+    Wheel { x: f32, y: f32, dy: f32 }
+    Slide { field: ToneField, value: f32, start: bool }
+    Filter { at: u64 }
+    Shape { at: u64 }
+    Kind { kind: MarkKind }
+    Ink { at: u64 }
+    Width { value: f32 }
+    Show { path: str }
+    Pick { msg: PickMsg }
+    Refocus
+}
+
+@derive(Copy, Eq)
+priv enum Grip { None, Pan, Draw, Inside, Edges { left: bool, top: bool, right: bool, bottom: bool } }
+
+priv struct PicState {
+    palette: hemos.ThemePalette
+    file: str = ""
+    bytes: u64 = 0
+    original: Option<image.Image> = .None
+    small: Option<image.Image> = .None
+    /// `small` with the colour edits applied, kept while only marks or geometry change.
+    colored: Option<image.Image> = .None
+    shown: Option<image.Image> = .None
+    /// `shown` before the mark being drawn.
+    under: Option<image.Image> = .None
+    edits: Edits = Edits {}
+    past: Vec<Edits> = []
+    future: Vec<Edits> = []
+    saved: Edits = Edits {}
+    tool: PicTool = .View
+    crop: ui.Rect = ui.Rect.new(0.0, 0.0, 1.0, 1.0)
+    shape: u64 = 0
+    kind: MarkKind = .Pen
+    ink: u64 = 0
+    width: f32 = 0.006
+    /// Points per picture pixel, or 0 to fit the window.
+    zoom: f32 = 0.0
+    pan_x: f32 = 0.0
+    pan_y: f32 = 0.0
+    grip: Grip = .None
+    grab_x: f32 = 0.0
+    grab_y: f32 = 0.0
+    grab_crop: ui.Rect = ui.Rect.new(0.0, 0.0, 1.0, 1.0)
+    view_w: f32 = 1080.0
+    view_h: f32 = 720.0
+    texture: ui.ImageId = ui.ImageId.none()
+    sharp: bool = false
+    stale: bool = false
+    tone_stale: bool = false
+    folder: Vec<str> = []
+    at: u64 = 0
+    thumbs: Map<str, ui.ImageId> = Map.new()
+    samples: Vec<ui.ImageId> = []
+    samples_for: str = ""
+    notice: str = ""
+    asking: bool = false
+    /// Where to go once unsaved edits are dealt with; empty closes the window.
+    next: Option<str> = .None
+    picker: Picker = Picker {}
+    queue: Vec<PicMsg> = []
+    focus: ui.Id = ui.NO_KEY
+    quit: bool = false
+}
+
+priv fn pic_dirty(s: PicState) -> bool { s.original.is_some() && s.edits != s.saved }
+
+/// The stage's origin and size in the window.
+priv fn stage_rect(s: PicState) -> ui.Rect {
+    let side = if s.tool == .View || s.original.is_none() { 0.0 } else { PANEL_W }
+    let strip = if s.folder.len() > 1 { STRIP_H } else { 0.0 }
+    ui.Rect.new(0.0, 45.0, std.f32.max(40.0, s.view_w - side), std.f32.max(40.0, s.view_h - 45.0 - 28.0 - strip))
+}
+
+/// The edited picture's size in full-resolution pixels.
+priv fn pic_size(s: PicState) -> (u32, u32) {
+    let .Some(p) = s.original else { return (1u32, 1u32) }
+    edited_size(p.w, p.h, s.edits.ops)
+}
+
+priv fn fit_zoom(s: PicState) -> f32 {
+    let (w, h) = pic_size(s)
+    let stage = stage_rect(s)
+    let gap: f32 = if s.tool == .View { 24.0 } else { 56.0 }
+    std.f32.min(1.0, std.f32.min((stage.w - gap) / w.to_f32(), (stage.h - gap) / h.to_f32()))
+}
+
+priv fn live_zoom(s: PicState) -> f32 { if s.zoom > 0.0 { s.zoom } else { fit_zoom(s) } }
+
+/// Where the picture sits on the stage, in stage points.
+priv fn pic_rect(s: PicState) -> ui.Rect {
+    let (w, h) = pic_size(s)
+    let stage = stage_rect(s)
+    let z = live_zoom(s)
+    let pw = w.to_f32() * z
+    let ph = h.to_f32() * z
+    ui.Rect.new((stage.w - pw) * 0.5 + s.pan_x, (stage.h - ph) * 0.5 + s.pan_y, pw, ph)
+}
+
+/// Keeps a zoomed picture covering the stage instead of drifting away.
+priv fn clamp_pan(mut s: PicState) {
+    let stage = stage_rect(s)
+    let r = pic_rect(s)
+    let mx = std.f32.max(0.0, (r.w - stage.w) * 0.5 + 24.0)
+    let my = std.f32.max(0.0, (r.h - stage.h) * 0.5 + 24.0)
+    s.pan_x = if r.w <= stage.w { 0.0 } else { std.f32.max(-mx, std.f32.min(mx, s.pan_x)) }
+    s.pan_y = if r.h <= stage.h { 0.0 } else { std.f32.max(-my, std.f32.min(my, s.pan_y)) }
+}
+
+/// Zooms to `z`, keeping the stage point `x`,`y` still.
+priv fn zoom_to(mut s: PicState, z: f32, x: f32, y: f32) {
+    let was = live_zoom(s)
+    let next = std.f32.max(0.02, std.f32.min(16.0, z))
+    let stage = stage_rect(s)
+    let k = next / was
+    s.pan_x = (x - stage.w * 0.5) * (1.0 - k) + s.pan_x * k
+    s.pan_y = (y - stage.h * 0.5) * (1.0 - k) + s.pan_y * k
+    s.zoom = if next <= fit_zoom(s) * 1.001 && k < 1.0 { 0.0 } else { next }
+    if s.zoom == 0.0 { s.pan_x = 0.0; s.pan_y = 0.0 }
+    clamp_pan(mut s)
+}
+
+priv fn draw_picture_app(s: PicState, mut v: ui.View<PicMsg>) {
+    let k = look_of(s.palette)
+    let root = v.style(ui.Style { bg: .Some(k.bg) })
+    let bar = bar_style(mut v, k)
+    let open = s.original.is_some()
+    let wide = v.width()
+    v.stack("app", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("main", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+            v.row("tools", ui.Box { w: .Fill, h: .Fixed(44.0), gap: 2.0, align: .Center, style: bar }) { mut v =>
+                tool(mut v, k, "open", "folder-open", "Open  Ctrl+O", false, true, .Do { cmd: .Open })
+                tool(mut v, k, "save", "save", "Save  Ctrl+S", false, open, .Do { cmd: .Save })
+                divider(mut v, k, "d1")
+                tool(mut v, k, "undo", "undo", "Undo  Ctrl+Z", false, !s.past.is_empty(), .Do { cmd: .Undo })
+                tool(mut v, k, "redo", "redo", "Redo  Ctrl+Y", false, !s.future.is_empty(), .Do { cmd: .Redo })
+                divider(mut v, k, "d2")
+                tool(mut v, k, "left", "rotate-left", "Rotate left", false, open, .Do { cmd: .Left })
+                tool(mut v, k, "right", "rotate-right", "Rotate right  R", false, open, .Do { cmd: .Right })
+                tool(mut v, k, "flip-h", "flip-h", "Flip sideways", false, open, .Do { cmd: .FlipH })
+                tool(mut v, k, "flip-v", "flip-v", "Flip upside down", false, open, .Do { cmd: .FlipV })
+                divider(mut v, k, "d3")
+                tool(mut v, k, "crop", "crop", "Crop  C", s.tool == .Crop, open, .Do { cmd: .Crop })
+                tool(mut v, k, "adjust", "adjust", "Adjust colors  A", s.tool == .Adjust, open, .Do { cmd: .Adjust })
+                tool(mut v, k, "filters", "filters", "Filters  F", s.tool == .Filters, open, .Do { cmd: .Filters })
+                tool(mut v, k, "draw", "pen", "Draw and mark up  D", s.tool == .Draw, open, .Do { cmd: .Draw })
+                divider(mut v, k, "d4")
+                tool(mut v, k, "smaller", "compress", "Save a smaller copy", false, open, .Do { cmd: .Smaller })
+                tool(mut v, k, "wallpaper", "wallpaper", "Set as wallpaper", false, open, .Do { cmd: .Wallpaper })
+                v.space()
+                if wide > 760.0 {
+                    tool(mut v, k, "zoom-out", "minus", "Zoom out  −", false, open, .Do { cmd: .ZoomOut }, .BelowLeft)
+                    let percent = ink_style(mut v, k.muted, 12.0, ui.FACE_MEDIUM)
+                    v.row("percent", ui.Box { w: .Fixed(44.0), h: .Hug, justify: .Center }) { mut v =>
+                        v.text("value", if open { "${std.f32.round(live_zoom(s) * 100.0).to_u64()}%" } else { "" }, percent)
+                    }
+                    tool(mut v, k, "zoom-in", "plus", "Zoom in  +", false, open, .Do { cmd: .ZoomIn }, .BelowLeft)
+                }
+                tool(mut v, k, "fit", "fit", "Fit in window  0", s.zoom == 0.0 && open, open, .Do { cmd: .Fit }, .BelowLeft)
+                tool(mut v, k, "actual", "actual", "Actual size  1", s.zoom == 1.0, open, .Do { cmd: .Actual }, .BelowLeft)
+            }
+            hairline(mut v, k, "line")
+            v.row("middle", ui.Box { w: .Fill, h: .Fixed(stage_rect(s).h) }) { mut v =>
+                draw_stage(s, k, mut v)
+                if open && s.tool != .View { draw_side(s, k, mut v) }
+            }
+            if s.folder.len() > 1 { draw_strip(s, k, mut v) }
+            draw_pic_status(s, k, mut v)
+        }
+        if s.picker.open { draw_picker(s.picker, k, mut v, { move msg => PicMsg.Pick { msg: move msg } }) }
+        if s.asking { draw_pic_prompt(s, k, mut v) }
+    }
+    if s.picker.open || s.asking { return }
+    ctrl_key(mut v, 111u32, false, .Do { cmd: .Open })
+    ctrl_key(mut v, 115u32, false, .Do { cmd: .Save })
+    ctrl_key(mut v, 122u32, false, .Do { cmd: .Undo })
+    ctrl_key(mut v, 122u32, true, .Do { cmd: .Redo })
+    ctrl_key(mut v, 121u32, false, .Do { cmd: .Redo })
+    let plain: [(u32, PicCmd); 9] = [(114u32, .Right), (99u32, .Crop), (97u32, .Adjust), (102u32, .Filters), (100u32, .Draw), (48u32, .Fit), (49u32, .Actual), (45u32, .ZoomOut), (61u32, .ZoomIn)]
+    for (ch, cmd) in plain { v.key(.Char { ch }, ui.Mods {}, .Do { cmd }) }
+    v.key(.Char { ch: 43u32 }, ui.Mods { shift: true }, .Do { cmd: .ZoomIn })
+    v.key(.Left, ui.Mods {}, .Do { cmd: .Previous })
+    v.key(.Right, ui.Mods {}, .Do { cmd: .Next })
+    v.key(.Enter, ui.Mods {}, .Do { cmd: .ApplyCrop })
+    v.key(.Escape, ui.Mods {}, .Do { cmd: .CancelTool })
+}
+
+priv fn draw_stage(s: PicState, k: Look, mut v: ui.View<PicMsg>) {
+    let stage = stage_rect(s)
+    let back = v.style(ui.Style { bg: .Some(if k.light { ui.Color.over_srgb(k.bg, k.text, 0.07) } else { ui.Color.over_srgb(k.bg, ui.Color.from_rgb(0u32, 1.0), 0.35) }), clip_children: true })
+    v.stack("stage", ui.Box { w: .Fixed(stage.w), h: .Fixed(stage.h), style: back }) { mut v =>
+        if s.original.is_none() {
+            v.col("nothing", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+                icon(mut v, "art", "images", 52.0, ui.Color.over_srgb(k.bg, k.muted, 0.6))
+                let title = ink_style(mut v, k.text, 16.0, ui.FACE_SEMIBOLD)
+                let detail = ink_style(mut v, k.muted, 13.0, ui.FACE_REGULAR)
+                v.text("title", if s.notice.is_empty() { "No picture open" } else { s.notice }, title)
+                v.text("detail", "Open a picture to view, crop, adjust or draw on it", detail)
+                v.spacer("gap", .Fill, .Fixed(6.0))
+                push(mut v, k, "open", "folder-open", "Open a picture", .Primary, .Do { cmd: .Open })
+            }
+            return
+        }
+        let r = pic_rect(s)
+        // Padding can't be negative, so a centred box taller than the picture carries the vertical pan.
+        let drop = (r.y + r.h * 0.5 - stage.h * 0.5)
+        let place = v.style(ui.Style { pad: ui.Insets { top: std.f32.max(0.0, drop * 2.0) } })
+        v.row("place", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+            v.col("shift", ui.Box { w: .Fixed(r.w), h: .Fixed(r.h + drop.abs() * 2.0), style: place }) { mut v => v.image("picture", ui.Size { w: r.w, h: r.h }, s.texture) }
+            v.margin_x(r.x, 0.0)
+        }
+        v.col("glass", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.describe_label("Picture")
+            if s.tool == .Crop { paint_crop(s, k, mut v, r, stage) }
+        }
+        let gripping = s.grip != .None
+        v.on_input({ move e =>
+            let x = e.x
+            let y = e.y
+            match move e.kind {
+                .Down { clicks, .. } => .Send(.Down { x, y, clicks })
+                .Move => if gripping { .Send(.Move { x, y }) } else { .Pass }
+                .Up { .. } | .Cancel => .Send(.Release)
+                .Wheel { dy, .. } => .Send(.Wheel { x, y, dy })
+                _ => .Pass
+            }
+        })
+        if (s.tool == .View || s.tool == .Crop) && (s.tool == .Crop || r.w > stage.w || r.h > stage.h) { v.cursor(.Pointer) }
+    }
+}
+
+priv fn paint_crop(s: PicState, k: Look, mut v: ui.View<PicMsg>, r: ui.Rect, stage: ui.Rect) {
+    let c = ui.Rect.new(r.x + s.crop.x * r.w, r.y + s.crop.y * r.h, s.crop.w * r.w, s.crop.h * r.h)
+    let shade = ui.Color.srgb(0u8, 0u8, 0u8, 0.6)
+    let white = ui.Color.from_rgb(0xffffffu32, 1.0)
+    let faint = ui.Color.from_rgb(0xffffffu32, 0.35)
+    let bars = [ui.Rect.new(0.0, 0.0, stage.w, c.y), ui.Rect.new(0.0, c.y + c.h, stage.w, std.f32.max(0.0, stage.h - c.y - c.h))
+        ui.Rect.new(0.0, c.y, c.x, c.h), ui.Rect.new(c.x + c.w, c.y, std.f32.max(0.0, stage.w - c.x - c.w), c.h)]
+    for at in bars { if at.w > 0.0 && at.h > 0.0 { let _ = v.paint_rect(ui.PaintRect { at, fill: shade }) } }
+    for i in 1..3 {
+        let f = i.to_f32() / 3.0
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(c.x + c.w * f, c.y, 1.0, c.h), fill: faint })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(c.x, c.y + c.h * f, c.w, 1.0), fill: faint })
+    }
+    let _ = v.paint_rect(ui.PaintRect { at: c, fill: ui.Color.clear(), border_w: 1.5, border_color: white })
+    for i in 0..9 {
+        if i == 4 { continue }
+        let x = c.x + c.w * (i % 3).to_f32() * 0.5
+        let y = c.y + c.h * (i / 3).to_f32() * 0.5
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 5.0, y - 5.0, 10.0, 10.0), fill: white, radius: 5.0, border_w: 2.0, border_color: k.accent })
+    }
+}
+
+priv fn draw_side(s: PicState, k: Look, mut v: ui.View<PicMsg>) {
+    let pane = v.style(ui.Style { bg: .Some(k.surface), pad: ui.Insets.all(16.0) })
+    let back = v.style(ui.Style { bg: .Some(k.surface) })
+    let edge = v.style(ui.Style { bg: .Some(k.border) })
+    let title = ink_style(mut v, k.text, 14.5, ui.FACE_SEMIBOLD)
+    let note = ink_style(mut v, k.muted, 12.0, ui.FACE_REGULAR)
+    let w = PANEL_W - 33.0
+    v.col("side-edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge }) { mut v => v.decorative() }
+    v.scroll("side", ui.Box { w: .Fixed(PANEL_W - 1.0), h: .Fill, style: back }) { mut v =>
+        v.col("panel", ui.Box { w: .Fill, gap: 12.0, style: pane }) { mut v =>
+            v.row("head", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center }) { mut v =>
+                v.text("title", match s.tool { .Crop => "Crop", .Adjust => "Adjust", .Filters => "Filters", _ => "Draw" }, title)
+                v.space()
+                tool(mut v, k, "close", "close", "Close", false, true, .Do { cmd: .CancelTool }, .BelowLeft)
+            }
+            match s.tool {
+                .Crop => {
+                    v.grid("shapes", ui.Box { w: .Fill, gap: 6.0 }, [.Fr(1.0), .Fr(1.0)]) { mut v =>
+                        for i in 0..SHAPES.len() { chip(mut v, k, "shape-$i", SHAPES[i].0, s.shape == i, .Shape { at: i }, true) }
+                    }
+                    let (pw, ph) = pic_size(s)
+                    let r = crop_rect(pw, ph, s.crop.x, s.crop.y, s.crop.w, s.crop.h)
+                    v.text("result", "Result: ${r.w} × ${r.h}", note)
+                    push(mut v, k, "apply", "check", "Apply crop", .Primary, .Do { cmd: .ApplyCrop }, true)
+                    push(mut v, k, "cancel", "", "Cancel", .Plain, .Do { cmd: .CancelTool }, true)
+                }
+                .Adjust => {
+                    let t = s.edits.tone
+                    let rows: [(ToneField, str, f32, f32); 7] = [(.Bright, "Brightness", t.bright, -1.0), (.Contrast, "Contrast", t.contrast, -1.0), (.Color, "Color", t.color, -1.0), (.Warm, "Warmth", t.warm, -1.0), (.Shadows, "Shadows", t.shadows, -1.0), (.Lights, "Highlights", t.lights, -1.0), (.Fade, "Fade", t.fade, 0.0)]
+                    for (field, name, value, lo) in rows {
+                        let amount = std.f32.round(value * 100.0)
+                        let sign = if amount > 0.0 { "+" } else if amount < 0.0 { "−" } else { "" }
+                        slider(mut v, k, name, name, "$sign${amount.abs().to_u64()}", value, lo, 1.0, w, { value, start => PicMsg.Slide { field, value, start } })
+                    }
+                    push(mut v, k, "reset", "refresh", "Reset colors", .Plain, .Do { cmd: .ResetTone }, true)
+                }
+                .Filters => {
+                    v.grid("looks", ui.Box { w: .Fill, gap: 8.0 }, [.Fr(1.0), .Fr(1.0)]) { mut v =>
+                        for i in 0..FILTERS.len() {
+                            let active = s.edits.filter == i
+                            let id = v.scope_id().child("look-$i")
+                            let card = v.style(ui.Style {
+                                bg: .Some(if active { ui.Color.over_srgb(k.surface, k.accent, 0.2) } else { k.raised })
+                                hover_bg: .Some(k.press), border: .Some(if active { k.accent } else { k.border }), border_w: 1.0
+                                radius: 8.0, pad: ui.Insets.all(5.0), focus_for: id
+                            })
+                            let name = ink_style(mut v, k.text, 12.0, ui.FACE_MEDIUM)
+                            let round = v.style(ui.Style { radius: 5.0 })
+                            v.col("look-$i", ui.Box { w: .Fill, h: .Fixed(92.0), gap: 5.0, align: .Center, style: card }) { mut v =>
+                                v.on_click(.Filter { at: i })
+                                v.describe_label(FILTERS[i].0)
+                                if i < s.samples.len() { v.image_styled("sample", ui.Size { w: 94.0, h: 62.0 }, s.samples[i], round) }
+                                else { v.spacer("blank", .Fixed(94.0), .Fixed(62.0)) }
+                                v.text("name", FILTERS[i].0, name)
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    v.grid("kinds", ui.Box { w: .Fill, gap: 6.0 }, [.Fr(1.0), .Fr(1.0)]) { mut v =>
+                        let kinds: [(MarkKind, str); 4] = [(.Pen, "Pen"), (.Arrow, "Arrow"), (.Box, "Box"), (.Blur, "Blur out")]
+                        for (kind, name) in kinds { chip(mut v, k, name, name, s.kind == kind, .Kind { kind }, true) }
+                    }
+                    if s.kind == .Blur { v.text("hint", "Drag over anything private", note) }
+                    else {
+                        v.grid("inks", ui.Box { w: .Fixed(w), gap: 8.0 }, [.Fr(1.0), .Fr(1.0), .Fr(1.0), .Fr(1.0)]) { mut v =>
+                            for i in 0..INKS.len() {
+                                let id = v.scope_id().child("ink-$i")
+                                let dot = v.style(ui.Style {
+                                    bg: .Some(ui.Color.from_rgb(INKS[i], 1.0)), hover_bg: .Some(ui.Color.over_srgb(ui.Color.from_rgb(INKS[i], 1.0), k.text, 0.15))
+                                    border: .Some(if s.ink == i { k.text } else { k.border }), border_w: if s.ink == i { 2.5 } else { 1.0 }, radius: 8.0, focus_for: id
+                                })
+                                v.col("ink-$i", ui.Box { w: .Fill, h: .Fixed(30.0), style: dot }) { mut v => v.on_click(.Ink { at: i }); v.describe_label("Color ${i + 1}") }
+                            }
+                        }
+                        slider(mut v, k, "width", "Thickness", "", s.width, 0.001, 0.03, w, { value, start => PicMsg.Width { value } })
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_strip(s: PicState, k: Look, mut v: ui.View<PicMsg>) {
+    let strip = v.style(ui.Style { bg: .Some(k.surface), pad: ui.Insets.xy(8.0, 0.0), clip_children: true })
+    hairline(mut v, k, "strip-line")
+    v.row("strip", ui.Box { w: .Fill, h: .Fixed(STRIP_H - 1.0), gap: 6.0, align: .Center, justify: .Center, style: strip }) { mut v =>
+        tool(mut v, k, "previous", "left", "Previous  ←", false, s.at > 0, .Do { cmd: .Previous }, .Above)
+        let (first, last) = strip_range(s)
+        for i in first..last {
+            let path = s.folder[i]
+            let active = i == s.at
+            let id = v.scope_id().child("thumb-$i")
+            let card = v.style(ui.Style {
+                bg: .Some(k.raised), hover_bg: .Some(k.press), border: .Some(if active { k.accent } else { ui.Color.clear() }), border_w: 2.0
+                radius: 7.0, pad: ui.Insets.all(3.0), opacity: if active { 1.0 } else { 0.72 }, focus_for: id
+            })
+            let round = v.style(ui.Style { radius: 4.0 })
+            v.stack("thumb-$i", ui.Box { w: .Fixed(84.0), h: .Fixed(62.0), style: card }) { mut v =>
+                v.on_click(.Show { path: path.clone() })
+                v.describe_label(std.path.file_name(path) ?? "")
+                if s.thumbs.lookup(path) is .Some(id) && !id.is_none() { v.image_styled("image", ui.Size { w: 78.0, h: 56.0 }, id, round) }
+                else { icon(mut v, "wait", "image", 20.0, k.muted) }
+            }
+        }
+        tool(mut v, k, "next", "right", "Next  →", false, s.at + 1 < s.folder.len(), .Do { cmd: .Next }, .Above)
+    }
+}
+
+/// The folder pictures that fit in the strip, centred on the open one.
+priv fn strip_range(s: PicState) -> (u64, u64) {
+    let room = std.num.max((std.f32.max(0.0, s.view_w - 100.0) / 90.0).to_u64(), 1)
+    let n = s.folder.len()
+    if n <= room { return (0, n) }
+    let first = if s.at > room / 2 { s.at - room / 2 } else { 0 }
+    if first + room > n { first = n - room }
+    (first, first + room)
+}
+
+priv fn draw_pic_status(s: PicState, k: Look, mut v: ui.View<PicMsg>) {
+    let strip = v.style(ui.Style { bg: .Some(k.surface), pad: ui.Insets.xy(14.0, 0.0) })
+    let note = ink_style(mut v, k.muted, 11.5, ui.FACE_REGULAR)
+    let loud = ink_style(mut v, k.text, 11.5, ui.FACE_MEDIUM)
+    hairline(mut v, k, "status-line")
+    v.row("status", ui.Box { w: .Fill, h: .Fixed(27.0), gap: 16.0, align: .Center, style: strip }) { mut v =>
+        if s.original.is_some() {
+            let (w, h) = pic_size(s)
+            v.text("name", "${truncate_label(std.path.file_name(s.file) ?? "", 46)}${if pic_dirty(s) { "  •  edited" } else { "" }}", loud)
+            v.text("size", "$w × $h", note)
+            v.text("bytes", size_label(s.bytes), note)
+        } else { v.text("ready", "Ready", note) }
+        v.space()
+        if !s.notice.is_empty() && s.original.is_some() { v.text("notice", s.notice, loud) }
+        if s.folder.len() > 1 { v.text("count", "${s.at + 1} of ${s.folder.len()}", note) }
+    }
+}
+
+priv fn draw_pic_prompt(s: PicState, k: Look, mut v: ui.View<PicMsg>) {
+    let title = ink_style(mut v, k.text, 16.0, ui.FACE_SEMIBOLD)
+    let body = ink_style(mut v, k.muted, 13.0, ui.FACE_REGULAR)
+    let pad = v.style(ui.Style { pad: ui.Insets.all(22.0) })
+    open_sheet(mut v, k, 420.0, 0.0) { mut v =>
+        v.col("ask", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: pad }) { mut v =>
+            v.text("title", "Save your edits?", title)
+            v.text("body", "The changes to ${truncate_label(std.path.file_name(s.file) ?? "", 30)} aren't saved yet.", body)
+            v.spacer("gap", .Fill, .Fixed(8.0))
+            v.row("choices", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                push(mut v, k, "discard", "", "Don't save", .Danger, .Do { cmd: .PromptDiscard })
+                v.space()
+                push(mut v, k, "cancel", "", "Cancel", .Plain, .Do { cmd: .PromptCancel })
+                push(mut v, k, "save", "", "Save", .Primary, .Do { cmd: .PromptSave })
+            }
+        }
+    }
+    v.key(.Escape, ui.Mods {}, .Do { cmd: .PromptCancel })
+}
+
+priv fn load_picture(mut s: PicState, path: str) needs { std.sys.Fs } {
+    let .Some(p) = read_picture(path) else { s.notice = "Can't open ${std.path.file_name(path) ?? path.clone()}"; return }
+    s.small = .Some(shrunk(p, PREVIEW_SIDE))
+    s.original = .Some(p)
+    s.file = path.clone()
+    s.bytes = match (try std.sys.Fs.read_regular_bounded(path, 67108864)).ok() { .Some(b) => b.len(), .None => 0 }
+    s.edits = Edits {}
+    s.saved = Edits {}
+    s.past.clear()
+    s.future.clear()
+    s.tool = .View
+    s.zoom = 0.0
+    s.pan_x = 0.0
+    s.pan_y = 0.0
+    s.notice = ""
+    s.stale = true
+    s.tone_stale = true
+    let dir = std.path.parent(path) ?? "/"
+    if s.folder.is_empty() || (std.path.parent(s.folder[0]) ?? "/") != dir { list_folder(mut s, dir) }
+    for i in 0..s.folder.len() { if s.folder[i] == path { s.at = i } }
+}
+
+priv fn list_folder(mut s: PicState, dir: str) needs { std.sys.Fs } {
+    s.folder.clear()
+    let .Some(entries) = (try std.sys.Fs.list(dir)).ok() else { return }
+    for e in entries { if e.kind != .Dir && !e.name.starts_with(".") && is_image_name(e.name) { s.folder.push(std.path.join(dir, e.name)) } }
+    std.sort.sort_by_key(mut s.folder.items.slice_mut(0, s.folder.len())) { p => std.text.ascii_lower_str(p) }
+}
+
+/// Opens `path`, or closes when empty, asking first if there are unsaved edits.
+priv fn leave_for(mut s: PicState, path: str) needs { std.sys.Fs } {
+    if pic_dirty(s) { s.next = .Some(path.clone()); s.asking = true; return }
+    if path.is_empty() { s.quit = true } else { load_picture(mut s, path) }
+}
+
+/// Remembers the edits before a change so it can be undone.
+priv fn remember(mut s: PicState) {
+    s.past.push(s.edits.clone())
+    s.future.clear()
+    s.notice = ""
+}
+
+priv fn add_op(mut s: PicState, move op: PicOp) {
+    remember(mut s)
+    s.edits.ops.push(move op)
+    s.stale = true
+    s.zoom = 0.0
+    s.pan_x = 0.0
+    s.pan_y = 0.0
+}
+
+/// The largest crop of shape `at` centred in the picture.
+priv fn shaped_crop(s: PicState, at: u64) -> ui.Rect {
+    let (w, h) = pic_size(s)
+    let want = SHAPES[at].1
+    if want <= 0.0 { return ui.Rect.new(0.0, 0.0, 1.0, 1.0) }
+    let own = w.to_f32() / h.to_f32()
+    if want >= own { let part = own / want; ui.Rect.new(0.0, (1.0 - part) * 0.5, 1.0, part) }
+    else { let part = want / own; ui.Rect.new((1.0 - part) * 0.5, 0.0, part, 1.0) }
+}
+
+priv fn pic_result(s: PicState) -> Option<image.Image> {
+    let .Some(p) = s.original else { return .None }
+    .Some(replay(toned(p, with_filter(s.edits.tone, s.edits.filter)), s.edits.ops))
+}
+
+priv fn write_picture(mut s: PicState, path: str) -> bool needs { std.sys.Fs } {
+    let .Some(p) = pic_result(s) else { return false }
+    let name = std.text.ascii_lower_str(path)
+    let jpeg = name.ends_with(".jpg") || name.ends_with(".jpeg")
+    let target = if jpeg || name.ends_with(".png") { path.clone() } else { "$path.png" }
+    let encoded: Option<Vec<u8>> = if jpeg { (try image.jpeg_encode(p, 93u32)).ok() } else { (try image.png_encode(p)).ok() }
+    let .Some(out) = encoded else { s.notice = "Couldn't save this picture"; return false }
+    if (try std.sys.Fs.write_atomic(target, out.view_of())).is_err() { s.notice = "Couldn't write to that folder"; return false }
+    s.saved = s.edits.clone()
+    s.notice = "Saved ${std.path.file_name(target) ?? ""}  •  ${size_label(out.len())}"
+    s.thumbs.insert(target.clone(), ui.ImageId.none())
+    if s.folder.len() > 0 && !s.folder.contains(target) && (std.path.parent(target) ?? "/") == (std.path.parent(s.file) ?? "/") {
+        list_folder(mut s, std.path.parent(target) ?? "/")
+        for i in 0..s.folder.len() { if s.folder[i] == s.file { s.at = i } }
+    }
+    true
+}
+
+priv fn edited_name(file: str) -> str {
+    let name = std.path.file_name(file) ?? "Picture.png"
+    let n = std.text.ascii_lower_str(name)
+    let parts = name.split(".")
+    let ext = parts[parts.len() - 1].clone()
+    let stem = if parts.len() > 1 { name[0..name.len() - ext.len() - 1].clone() } else { name.clone() }
+    let keep = n.ends_with(".jpg") || n.ends_with(".jpeg")
+    "$stem-edited.${if keep { "jpg" } else { "png" }}"
+}
+
+priv fn save_smaller(mut s: PicState) needs { std.sys.Fs, std.sys.Process } {
+    let .Some(p) = pic_result(s) else { return }
+    let name = std.text.ascii_lower_str(s.file)
+    let png = name.ends_with(".png")
+    let base = edited_name(s.file).replace("-edited.", "-small.")
+    let target = std.path.join(std.path.parent(s.file) ?? "/", base)
+    if std.sys.Fs.exists(target) ?? false { s.notice = "$base already exists"; return }
+    let encoded: Option<Vec<u8>> = if png { (try image.png_encode(p)).ok() } else { (try image.jpeg_encode(p, 72u32)).ok() }
+    let .Some(out) = encoded else { s.notice = "Couldn't compress this picture"; return }
+    if (try std.sys.Fs.write_atomic(target, out.view_of())).is_err() { s.notice = "Couldn't write to that folder"; return }
+    if png {
+        let command = std.sys.command("optipng")
+        command.args = ["-quiet", "-o2", target.clone()]
+        command.timeout_ns = 60000000000
+        let _: Option<std.sys.Output> = try std.sys.Process.run(command)
+    }
+    let size = match (try std.sys.Fs.read_regular_bounded(target, 67108864)).ok() { .Some(b) => b.len(), .None => out.len() }
+    if size >= s.bytes && !pic_dirty(s) {
+        let _ = try std.sys.Fs.remove(target)
+        s.notice = "Already as small as it gets"
+        return
+    }
+    s.notice = "Saved $base  •  ${size_label(s.bytes)} → ${size_label(size)}"
+}
+
+priv fn pic_do(mut s: PicState, cmd: PicCmd) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let stage = stage_rect(s)
+    let busy = s.original.is_some()
+    match cmd {
+        .Open => picker_show(mut s.picker, .Images, false, "Open a picture", s.file, "")
+        .Close => leave_for(mut s, "")
+        .PromptCancel => { s.asking = false; s.next = .None }
+        .PromptDiscard => {
+            s.asking = false
+            s.edits = s.saved.clone()
+            let next = (s.next ?? "").clone()
+            leave_for(mut s, next)
+        }
+        .CancelTool => if s.tool == .View { if s.zoom != 0.0 { s.zoom = 0.0; clamp_pan(mut s) } } else { s.tool = .View; clamp_pan(mut s) }
+        _ if !busy => {}
+        .Save | .PromptSave => {
+            s.asking = false
+            picker_show(mut s.picker, .Images, true, "Save picture", s.file, edited_name(s.file))
+        }
+        .Undo | .Redo => {
+            let back = cmd == .Undo
+            let step = if back { (try s.past.pop()).ok() } else { (try s.future.pop()).ok() }
+            if step is .Some(edits) {
+                if back { s.future.push(s.edits.clone()) } else { s.past.push(s.edits.clone()) }
+                s.edits = edits
+                s.stale = true
+                s.tone_stale = true
+                s.crop = shaped_crop(s, s.shape)
+                clamp_pan(mut s)
+            }
+        }
+        .Revert => { remember(mut s); s.edits = Edits {}; s.stale = true; s.tone_stale = true }
+        .Left => add_op(mut s, .Left)
+        .Right => add_op(mut s, .Right)
+        .FlipH => add_op(mut s, .FlipH)
+        .FlipV => add_op(mut s, .FlipV)
+        .Crop | .Adjust | .Filters | .Draw => {
+            let want: PicTool = match cmd { .Crop => .Crop, .Adjust => .Adjust, .Filters => .Filters, _ => .Draw }
+            s.tool = if s.tool == want { .View } else { want }
+            if want == .Crop { s.zoom = 0.0; s.shape = 0; s.crop = ui.Rect.new(0.0, 0.0, 1.0, 1.0) }
+            clamp_pan(mut s)
+        }
+        .ApplyCrop => {
+            if s.tool != .Crop { return }
+            let c = s.crop
+            s.tool = .View
+            if c.w < 0.999 || c.h < 0.999 { add_op(mut s, .Crop { x: c.x, y: c.y, w: c.w, h: c.h }) }
+        }
+        .ResetTone => { remember(mut s); s.edits.tone = Tone {}; s.stale = true; s.tone_stale = true }
+        .Fit => { s.zoom = 0.0; clamp_pan(mut s) }
+        .Actual => { zoom_to(mut s, 1.0, stage.w * 0.5, stage.h * 0.5); s.zoom = 1.0 }
+        .ZoomIn => zoom_to(mut s, live_zoom(s) * 1.25, stage.w * 0.5, stage.h * 0.5)
+        .ZoomOut => zoom_to(mut s, live_zoom(s) / 1.25, stage.w * 0.5, stage.h * 0.5)
+        .Previous => if s.at > 0 && s.tool == .View { leave_for(mut s, s.folder[s.at - 1].clone()) }
+        .Next => if s.at + 1 < s.folder.len() && s.tool == .View { leave_for(mut s, s.folder[s.at + 1].clone()) }
+        .Smaller => save_smaller(mut s)
+        .Wallpaper => {
+            let .Some(p) = pic_result(s) else { return }
+            let .Some(png) = (try image.png_encode(p)).ok() else { s.notice = "Couldn't prepare the wallpaper"; return }
+            if (try std.sys.Fs.write_atomic(wallpaper_path(), png.view_of())).is_err() { s.notice = "Couldn't save the wallpaper"; return }
+            s.notice = if apply_wallpaper() { "Wallpaper set" } else { "Wallpaper set for your next login" }
+        }
+    }
+}
+
+/// Moves or resizes the crop box for the grip that is held.
+priv fn drag_crop(mut s: PicState, dx: f32, dy: f32) {
+    let c = s.grab_crop
+    let (pw, ph) = pic_size(s)
+    if s.grip == .Inside {
+        s.crop = ui.Rect.new(std.f32.max(0.0, std.f32.min(1.0 - c.w, c.x + dx)), std.f32.max(0.0, std.f32.min(1.0 - c.h, c.y + dy)), c.w, c.h)
+        return
+    }
+    let .Edges { left, top, right, bottom } = s.grip else { return }
+    let x0 = c.x
+    let y0 = c.y
+    let x1 = c.x + c.w
+    let y1 = c.y + c.h
+    let least: f32 = 0.03
+    if left { x0 = std.f32.max(0.0, std.f32.min(x1 - least, x0 + dx)) }
+    if right { x1 = std.f32.min(1.0, std.f32.max(x0 + least, x1 + dx)) }
+    if top { y0 = std.f32.max(0.0, std.f32.min(y1 - least, y0 + dy)) }
+    if bottom { y1 = std.f32.min(1.0, std.f32.max(y0 + least, y1 + dy)) }
+    let want = if SHAPES[s.shape].1 < 0.0 { pw.to_f32() / ph.to_f32() } else { SHAPES[s.shape].1 }
+    if want > 0.0 {
+        // Keep the shape: the dragged side leads, the other follows from the fixed corner.
+        let ratio = want * ph.to_f32() / pw.to_f32()
+        let w = x1 - x0
+        let h = y1 - y0
+        if left || right { h = w / ratio } else { w = h * ratio }
+        let room_w = if left { x1 } else { 1.0 - x0 }
+        let room_h = if top { y1 } else { 1.0 - y0 }
+        let shrink = std.f32.min(1.0, std.f32.min(room_w / w, room_h / h))
+        w *= shrink
+        h *= shrink
+        if left { x0 = x1 - w } else { x1 = x0 + w }
+        if top { y0 = y1 - h } else { y1 = y0 + h }
+    }
+    s.crop = ui.Rect.new(x0, y0, x1 - x0, y1 - y0)
+}
+
+priv fn pic_down(mut s: PicState, x: f32, y: f32, clicks: u32) {
+    if s.original.is_none() { return }
+    let r = pic_rect(s)
+    s.grab_x = x
+    s.grab_y = y
+    if s.tool == .Crop {
+        let c = ui.Rect.new(r.x + s.crop.x * r.w, r.y + s.crop.y * r.h, s.crop.w * r.w, s.crop.h * r.h)
+        let near: f32 = 14.0
+        let left = (x - c.x).abs() < near
+        let right = !left && (x - c.x - c.w).abs() < near
+        let top = (y - c.y).abs() < near
+        let bottom = !top && (y - c.y - c.h).abs() < near
+        let inside = x > c.x - near && x < c.x + c.w + near && y > c.y - near && y < c.y + c.h + near
+        s.grab_crop = s.crop
+        s.grip = if !inside { .None } else if left || right || top || bottom { .Edges { left, top, right, bottom } } else { .Inside }
+    } else if s.tool == .Draw {
+        let fx = (x - r.x) / r.w
+        let fy = (y - r.y) / r.h
+        remember(mut s)
+        s.edits.ops.push(.Mark { kind: s.kind, xs: [fx], ys: [fy], rgb: INKS[s.ink], width: s.width })
+        s.under = s.shown.clone()
+        s.grip = .Draw
+        extend_mark(mut s, fx, fy)
+    } else if clicks == 2 {
+        if s.zoom == 0.0 { zoom_to(mut s, std.f32.max(1.0, fit_zoom(s) * 2.0), x, y) } else { s.zoom = 0.0; clamp_pan(mut s) }
+    } else { s.grip = .Pan }
+}
+
+/// Adds a point to the mark being drawn and repaints just that mark.
+priv fn extend_mark(mut s: PicState, x: f32, y: f32) {
+    let last = s.edits.ops.len()
+    if last == 0 { return }
+    let .Mark { kind, xs, ys, rgb, width } = s.edits.ops[last - 1].clone() else { return }
+    let from = xs.len()
+    if kind == .Pen || from < 2 { xs.push(x); ys.push(y) } else { xs[from - 1] = x; ys[from - 1] = y }
+    s.edits.ops[last - 1] = .Mark { kind, xs: xs.clone(), ys: ys.clone(), rgb, width }
+    if kind != .Pen { s.shown = s.under.clone() }
+    if std.mem.take(mut s.shown) is .Some(next) {
+        draw_mark(mut next, kind, xs, ys, rgb, width, if kind == .Pen { from } else { 0 })
+        s.shown = .Some(next)
+    }
+}
+
+priv fn pic_on(mut s: PicState, move msg: PicMsg) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match move msg {
+        .Refocus => {}
+        .Do { cmd } => pic_do(mut s, cmd)
+        .Down { x, y, clicks } => pic_down(mut s, x, y, clicks)
+        .Move { x, y } => {
+            let r = pic_rect(s)
+            match s.grip {
+                .None => {}
+                .Pan => {
+                    s.pan_x += x - s.grab_x
+                    s.pan_y += y - s.grab_y
+                    s.grab_x = x
+                    s.grab_y = y
+                    clamp_pan(mut s)
+                }
+                .Draw => extend_mark(mut s, (x - r.x) / r.w, (y - r.y) / r.h)
+                _ => drag_crop(mut s, (x - s.grab_x) / r.w, (y - s.grab_y) / r.h)
+            }
+        }
+        .Release => { s.grip = .None; s.under = .None }
+        .Wheel { x, y, dy } => if s.original.is_some() && s.grip == .None && s.tool != .Crop { zoom_to(mut s, live_zoom(s) * std.f32.exp(-dy * 0.0022), x, y) }
+        .Slide { field, value, start } => {
+            if start { remember(mut s) }
+            let near = if value.abs() < 0.03 { 0.0 } else { value }
+            match field {
+                .Bright => s.edits.tone.bright = near
+                .Contrast => s.edits.tone.contrast = near
+                .Color => s.edits.tone.color = near
+                .Warm => s.edits.tone.warm = near
+                .Shadows => s.edits.tone.shadows = near
+                .Lights => s.edits.tone.lights = near
+                .Fade => s.edits.tone.fade = near
+            }
+            s.stale = true
+            s.tone_stale = true
+        }
+        .Filter { at } => { if s.edits.filter != at { remember(mut s); s.edits.filter = at; s.stale = true; s.tone_stale = true } }
+        .Shape { at } => { s.shape = at; s.crop = shaped_crop(s, at) }
+        .Kind { kind } => s.kind = kind
+        .Ink { at } => s.ink = at
+        .Width { value } => s.width = value
+        .Show { path } => if path != s.file { leave_for(mut s, path) }
+        .Pick { msg } => {
+            let saving = s.picker.saving
+            if picker_on(mut s.picker, move msg) is .Some(path) {
+                if !saving { leave_for(mut s, path) }
+                else if write_picture(mut s, path) && std.mem.take(mut s.next) is .Some(next) { leave_for(mut s, next) }
+            } else if !s.picker.open { s.next = .None }
+        }
+    }
+}
+
+/// Renders whatever changed and uploads it.
+priv fn refresh_picture(mut s: PicState, mut win: ui.Window, drawn: bool) needs { ui.WindowHost } {
+    let .Some(small) = s.small else { return }
+    let .Some(full) = s.original else { return }
+    // Past the preview's own resolution, show the real pixels once nothing is being dragged.
+    let detail = live_zoom(s) * win.ui_scale() * std.num.max(full.w, full.h).to_f32() > PREVIEW_SIDE.to_f32() * 1.05 && std.num.max(full.w, full.h) > PREVIEW_SIDE
+    let want_sharp = detail && s.tool == .View
+    if !s.stale && !drawn && want_sharp == s.sharp { return }
+    if s.stale || want_sharp != s.sharp {
+        let tone = with_filter(s.edits.tone, s.edits.filter)
+        if s.tone_stale || s.colored.is_none() { s.colored = .Some(toned(small, tone)); s.tone_stale = false }
+        if s.colored is .Some(c) { s.shown = .Some(replay(c.clone(), s.edits.ops)) }
+        s.stale = false
+        s.sharp = want_sharp
+        if want_sharp {
+            if pic_result(s) is .Some(p) {
+                let id = win.replace_image(s.texture, p.pixels.view_of(), p.w.to_u64(), p.h.to_u64())
+                if !id.is_none() { s.texture = id; return }
+            }
+        }
+    }
+    if s.shown is .Some(p) {
+        let id = win.replace_image(s.texture, p.pixels.view_of(), p.w.to_u64(), p.h.to_u64())
+        if id.is_none() { s.notice = "This picture is too large to display" } else { s.texture = id }
+    }
+}
+
+/// Crops a picture to `w` by `h` so a thumbnail fills its frame.
+priv fn cover(p: image.Image, w: u32, h: u32) -> image.Image {
+    let want = w.to_f32() / h.to_f32()
+    let own = p.w.to_f32() / p.h.to_f32()
+    let (cw, ch): (f32, f32) = if own > want { (want / own, 1.0) } else { (1.0, own / want) }
+    let part = (try image.crop(p, crop_rect(p.w, p.h, (1.0 - cw) * 0.5, (1.0 - ch) * 0.5, cw, ch))).ok() ?? p
+    (try image.resize(part, w, h)).ok() ?? part
+}
+
+/// Loads one missing thumbnail per call, so the window stays responsive.
+priv fn load_one_thumb(mut s: PicState, mut win: ui.Window) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    if s.tool == .Filters && s.samples_for != s.file {
+        for id in s.samples { win.release_image(id) }
+        s.samples.clear()
+        if s.small is .Some(p) {
+            let tiny = cover(p, 188u32, 124u32)
+            for i in 0..FILTERS.len() {
+                let look = toned(tiny, with_filter(Tone {}, i))
+                s.samples.push(win.upload_image(look.pixels.view_of(), 188, 124))
+            }
+        }
+        s.samples_for = s.file.clone()
+        return true
+    }
+    if s.folder.len() < 2 { return false }
+    let (first, last) = strip_range(s)
+    for i in first..last {
+        let path = s.folder[i].clone()
+        if s.thumbs.lookup(path) is .Some(id) && id.raw != 0u32 { continue }
+        if s.thumbs.contains("!$path") { continue }
+        if read_thumbnail(path, 240u32) is .Some(p) {
+            let t = cover(p, 156u32, 112u32)
+            let id = win.upload_image(t.pixels.view_of(), 156, 112)
+            if !id.is_none() { s.thumbs.insert(path, id); return true }
+        }
+        s.thumbs.insert("!$path", ui.ImageId.none())
+        return true
+    }
+    false
+}
+
+priv fn run_pictures(path: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    let palette = read_native_palette()
+    let win = ui.Window.open(1080.0, 720.0, "hemOS Images", if look_of(palette).light { .Light } else { .Dark }, .Standard)
+    if !win.is_open() { return 2u8 }
+    defer win.close()
+    let state = PicState { palette }
+    if !path.is_empty() { load_picture(mut state, if path.starts_with("/") { path } else { std.path.join(std.sys.Env.var("PWD") ?? "/", path) }) }
+    let scene = ui.Scene.open<PicMsg>(2048, 1080.0, 720.0)
+    let text = ui.OutlineText {}
+    let events = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    refresh_picture(mut state, mut win, false)
+    let more = true
+    while !scene.quit {
+        let size = scene.vp()
+        if size.w != state.view_w || size.h != state.view_h {
+            state.view_w = size.w
+            state.view_h = size.h
+            clamp_pan(mut state)
+            refresh_picture(mut state, mut win, false)
+            scene.invalidate()
+        }
+        let frame = scene.step_host_with(state, mut win, draw_picture_app)
+        if !(frame is ui.engine.FrameKind.Idle) || win.has_pending_submit() { let _ = win.present(mut scene, frame, false) }
+        let alive = win.poll_inputs_with(if more { 1 } else { 1000 }, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_picture_app,
+            { mut s, move msg, move cmds =>
+                let c = move cmds
+                if msg is .Refocus { if s.focus != ui.NO_KEY { c.focus(s.focus) }; s.focus = ui.NO_KEY }
+                else { let _ = try s.queue.insert(0, move msg) }
+                c
+            })
+        let changed = !state.queue.is_empty()
+        let drawing = false
+        while (try state.queue.pop()).ok() is .Some(next) {
+            pic_on(mut state, move next)
+            if state.grip == .Draw { drawing = true }
+        }
+        if !alive && !state.quit {
+            leave_for(mut state, "")
+            scene.quit = false
+            changed = true
+        }
+        if state.quit { break }
+        if changed {
+            refresh_picture(mut state, mut win, drawing)
+            if state.picker.open {
+                state.focus = ui.key("app").child("sheet").child("card").child("foot").child("name")
+                scene.later.push(ui.engine.Later<PicMsg> { due_ns: 0, msg: .Refocus })
+            }
+            scene.invalidate()
+        }
+        more = load_one_thumb(mut state, mut win)
+        if more { scene.invalidate() }
+    }
+    0u8
+}
+
+test "Image crops keep the chosen shape and stay inside the picture" {
+    let s = PicState { palette: native_palette("obsidian"), original: .Some(image.Image { w: 400u32, h: 200u32, pixels: [] }), shape: 2 }
+    s.crop = shaped_crop(s, 2)
+    assert(s.crop == ui.Rect.new(0.25, 0.0, 0.5, 1.0))
+    s.grab_crop = s.crop
+    s.grip = .Edges { left: false, top: false, right: true, bottom: true }
+    drag_crop(mut s, -0.25, 0.0)
+    assert((s.crop.w - 0.25).abs() < 0.001 && (s.crop.h - 0.5).abs() < 0.001)
+    drag_crop(mut s, 0.9, 0.9)
+    assert(s.crop.x + s.crop.w <= 1.001 && s.crop.y + s.crop.h <= 1.001)
+}
+
+test "Image zoom keeps the point under the mouse still" {
+    let s = PicState { palette: native_palette("obsidian"), original: .Some(image.Image { w: 4000u32, h: 3000u32, pixels: [] }) }
+    let was = pic_rect(s)
+    let x: f32 = 500.0
+    let y: f32 = 300.0
+    let fx = (x - was.x) / was.w
+    zoom_to(mut s, 1.0, x, y)
+    let now = pic_rect(s)
+    assert(((x - now.x) / now.w - fx).abs() < 0.001)
+}
+
+test "Edited pictures get a new name" {
+    assert(edited_name("/a/Photo.One.JPG") == "Photo.One-edited.jpg")
+    assert(edited_name("/a/shot.webp") == "shot-edited.png")
+}
