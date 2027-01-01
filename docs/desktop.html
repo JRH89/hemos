@@ -30,7 +30,7 @@
     <img src="assets/native-desktop-preview.webp" width="1280" height="720" alt="hemOS development preview with the launcher open over the desktop">
 
     <h2>Try the Linux desktop</h2>
-    <p>The <a href="./#tour">interactive tour</a> and <a href="./#demo-video">recording</a> show a local 0.7.0 development ISO in KVM. The native desktop source is on <a href="https://github.com/JRH89/hemos">main</a>. The <a href="https://github.com/JRH89/hemos/actions/workflows/iso.yml">ISO workflow</a> builds an image when manually dispatched. Older artifacts may differ. The standalone CLI is a separate download.</p>
+    <p>The <a href="./#tour">captures</a> and <a href="./#demo-video">recording</a> show a local 0.7.0 development ISO in KVM. The native desktop source is on <a href="https://github.com/JRH89/hemos">main</a>. The <a href="https://github.com/JRH89/hemos/actions/workflows/iso.yml">ISO workflow</a> builds an image when manually dispatched. Older artifacts may differ. The standalone CLI is a separate download.</p>
     <p>To build from source, run <strong>Build Bootable ISO</strong> in GitHub Actions on a fork with Actions enabled. Download the ISO artifact from the successful run and extract it into <code>out/</code> in your checkout. With QEMU and KVM available, boot without attaching a disk:</p>
     <pre><code>./iso/run-vm.sh --live-only --fullscreen</code></pre>
     <p>Add <code>--resolution WIDTHxHEIGHT</code> to match a different display. Choose <strong>Try hemOS</strong> from the live Welcome screen. The <a href="https://github.com/JRH89/hemos#linux-desktop">README</a> documents the controls and installer.</p>

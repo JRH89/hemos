@@ -8,7 +8,7 @@ hemOS is an Arch-based, developer-first Linux desktop with its own Wayland compo
 [![Bare-Metal QEMU](https://img.shields.io/badge/bare--metal-x86--64%20QEMU-22d3ee.svg)](boot/Makefile)
 [![License: MIT](https://img.shields.io/badge/license-MIT-dc2626.svg)](LICENSE)
 
-[Explore the desktop](https://jrh89.github.io/hemos/#tour) · [Watch the 60-second recording](https://jrh89.github.io/hemos/#demo-video) · [Desktop guide](https://jrh89.github.io/hemos/desktop.html) · [Experimental kernel simulator](https://jrh89.github.io/hemos/kernel.html#simulator)
+[Try the desktop in your browser](https://jrh89.github.io/hemos/) · [Watch the 60-second recording](https://jrh89.github.io/hemos/#demo-video) · [Desktop guide](https://jrh89.github.io/hemos/desktop.html) · [Experimental kernel simulator](https://jrh89.github.io/hemos/kernel.html#simulator)
 
 ## Desktop tour
 
