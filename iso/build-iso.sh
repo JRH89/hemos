@@ -151,8 +151,8 @@ install -Dm644 "$ISO_SRC/airootfs/usr/share/hemos/hemos-signing-key.asc" "$STAGE
 desktop_version="${HEMOS_DESKTOP_VERSION:-0.7.0}"
 desktop_release="${HEMOS_DESKTOP_RELEASE:-$(date -u +%Y%m%d%H%M%S)}"
 # The exact package and version in the ISO are exported together for the signed feed.
-printf '%s-%s\n' "$desktop_version" "$desktop_release" > "$OUT_DIR/hemos-desktop-build-version"
 install -d "$OUT_DIR"
+printf '%s-%s\n' "$desktop_version" "$desktop_release" > "$OUT_DIR/hemos-desktop-build-version"
 desktop_package=$("$ISO_SRC/package-desktop.sh" "$STAGE_DIR/airootfs" "$OUT_DIR" "$desktop_version" "$desktop_release")
 install -Dm644 "$OUT_DIR/$desktop_package" "$STAGE_DIR/airootfs/usr/share/hemos/$desktop_package"
 printf '%s\n' "$desktop_package" > "$STAGE_DIR/airootfs/usr/share/hemos/desktop-package"
