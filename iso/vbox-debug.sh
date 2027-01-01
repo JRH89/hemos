@@ -13,6 +13,9 @@ curl -fsSLO "$base/$latest/$run"
 sha256sum -c --ignore-missing SHA256SUMS || exit 1
 sudo sh "$run" 2>&1 | tail -25
 sudo modprobe vboxdrv || { sudo tail -40 /var/log/vbox-setup.log; exit 1; }
+ls -ld / /opt /opt/VirtualBox
+sudo chown root:root /opt; sudo chmod 755 /opt
+sudo rmmod kvm_amd kvm_intel kvm 2>/dev/null
 VBoxManage --version
 curl -fsSL -o /tmp/h.iso https://github.com/JRH89/hemos/releases/download/v0.7.0/hemos-desktop-x86_64.iso
 v() { sudo VBoxManage "$@"; }
