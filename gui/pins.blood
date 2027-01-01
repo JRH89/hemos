@@ -63,57 +63,77 @@ priv struct PinsState {
 }
 
 priv fn draw_pin_manager(s: PinsState, mut v: ui.View<PinsMsg>) {
-    let surface = desk_surface(mut v, s.palette)
-    let button = desk_button(mut v, s.palette)
-    let title = v.style(ui.Style { color: .Some(theme_color(s.palette.text)), font: ui.Font { size_pt: 22.0 } })
-    let label = v.style(ui.Style { color: .Some(theme_color(s.palette.muted)), font: ui.Font { size_pt: 13.0 } })
-    let selected = v.style(ui.Style {
-        bg: .Some(theme_color(s.palette.border))
-        color: .Some(theme_color(s.palette.text))
-        radius: 6.0
-        pad: ui.Insets { left: 12.0, top: 8.0, right: 12.0, bottom: 8.0, specified: true }
-    })
-    v.col("pins", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: surface }) { mut v =>
-        v.text("heading", if s.workspace == 0 { "Menu bar pins" } else { "Desktop shortcuts · Space ${s.workspace}" }, title)
-        v.row("columns", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
-            v.scroll("installed", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.col("apps", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                    v.text("label", "Available apps", label)
-                    for i in 0..s.apps.len() {
-                        let name = s.apps[i].name.clone()
-                        v.button_box("app-$i", "+ $name", .Fill, .Hug, button, .Add { name: name.clone() })
+    let k = look_of(s.palette)
+    let root = page_style(mut v, k, 20.0)
+    let title = ink_style(mut v, k.text, 19.0, ui.FACE_SEMIBOLD)
+    let note = ink_style(mut v, k.muted, 12.5, ui.FACE_REGULAR)
+    let pane = v.style(ui.Style { bg: .Some(k.surface), border: .Some(k.border), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(8.0) })
+    let any = !s.pins.is_empty()
+    v.col("pins", ui.Box { w: .Fill, h: .Fill, gap: 14.0, style: root }) { mut v =>
+        v.col("head", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("title", if s.workspace == 0 { "Menu bar apps" } else { "Desktop shortcuts" }, title)
+            v.text("note", if !s.notice.is_empty() { s.notice } else if s.workspace == 0 { "Up to four apps beside the space numbers" } else { "Shown on space ${s.workspace}. Click an app to add it." }, note)
+        }
+        v.row("columns", ui.Box { w: .Fill, h: .Fill, gap: 14.0 }) { mut v =>
+            v.col("installed", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+                caption(mut v, k, "label", "All apps")
+                v.scroll("list", ui.Box { w: .Fill, h: .Fill, style: pane }) { mut v =>
+                    v.col("apps", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        for i in 0..s.apps.len() {
+                            let name = s.apps[i].name.clone()
+                            let on = false
+                            for pin in s.pins { if pin.name == name { on = true } }
+                            pin_row(s, k, "app", i, name, "", false, if on { "check" } else { "plus" }, .Add { name: name.clone() }, mut v)
+                        }
                     }
                 }
             }
-            v.scroll("pinned", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.col("shortcuts", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                    v.text("label", "Pinned apps", label)
-                    if s.pins.is_empty() { v.text("empty", "Choose an app to pin.", label) }
-                    for i in 0..s.pins.len() {
-                        let pin = s.pins[i]
-                        let group = if pin.group.is_empty() { "" } else { "${pin.group} / " }
-                        let row = if i == s.selected { selected } else { button }
-                        v.button_box("pin-$i", "$group${pin.name}", .Fill, .Hug, row, .Select { index: i })
+            v.col("pinned", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+                caption(mut v, k, "label", "Pinned")
+                v.col("box", ui.Box { w: .Fill, h: .Fill, style: pane }) { mut v =>
+                    if !any { empty_note(mut v, k, "pin", "Nothing pinned", "Choose an app on the left") }
+                    else {
+                        v.scroll("list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            v.col("shortcuts", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                for i in 0..s.pins.len() { pin_row(s, k, "pin", i, s.pins[i].name, s.pins[i].group, i == s.selected, "", .Select { index: i }, mut v) }
+                            }
+                        }
                     }
                 }
             }
         }
-        if !s.pins.is_empty() {
-            v.row("actions", ui.Box { gap: 6.0 }) { mut v =>
-                v.button_styled("earlier", "Move earlier", button, .Shift { earlier: true })
-                v.button_styled("later", "Move later", button, .Shift { earlier: false })
-                v.button_styled("remove", "Remove", button, .Remove)
+        v.row("actions", ui.Box { w: .Fill, h: .Fixed(34.0), gap: 6.0, align: .Center }) { mut v =>
+            if any && s.workspace != 0 {
+                let field = field_style(mut v, k, s.group)
+                v.field("value", "Group name", s.group, ui.FieldSpec { style: field, w: .Fixed(190.0), h: .Fixed(34.0) }, { move value => .Group { value: move value } })
+                v.on_key(.Enter, ui.Mods {}, .ApplyGroup)
+                push(mut v, k, "apply", "", "Set group", .Plain, .ApplyGroup)
             }
-            if s.workspace != 0 {
-                v.row("group", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                    v.field("value", "Group name", s.group, ui.FieldSpec {}, { move value => .Group { value: move value } })
-                    v.button_styled("apply", "Set group", button, .ApplyGroup)
-                }
+            v.space()
+            if any {
+                tool(mut v, k, "earlier", "up", "Move up", false, s.selected > 0, .Shift { earlier: true }, .Above)
+                tool(mut v, k, "later", "down", "Move down", false, s.selected + 1 < s.pins.len(), .Shift { earlier: false }, .Above)
+                push(mut v, k, "remove", "trash", "Unpin", .Danger, .Remove)
             }
         }
-        if !s.notice.is_empty() { v.text("notice", s.notice, button) }
     }
     v.key(.Escape, ui.Mods {}, .Quit)
+}
+
+priv fn pin_row(s: PinsState, k: Look, key: str, i: u64, name: str, group: str, active: bool, mark: str, move msg: PinsMsg, mut v: ui.View<PinsMsg>) {
+    let bg = if active { ui.Color.over_srgb(k.surface, k.accent, 0.17) } else { ui.Color.clear() }
+    let st = v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(if active { ui.Color.over_srgb(k.surface, k.accent, 0.24) } else { k.hover }), radius: 8.0, pad: ui.Insets.xy(8.0, 0.0) })
+    let face = ink_style(mut v, k.text, 13.0, ui.FACE_REGULAR)
+    let note = ink_style(mut v, k.muted, 11.5, ui.FACE_REGULAR)
+    v.row_at(key, i, ui.Box { w: .Fill, h: .Fixed(40.0), gap: 11.0, align: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe_label(name)
+        app_icon(mut v, k, s.icons, name, 26.0)
+        v.text("name", truncate_label(name, 26), face)
+        v.space()
+        if !group.is_empty() { v.text("group", truncate_label(group, 14), note) }
+        if !mark.is_empty() { icon(mut v, "mark", mark, 14.0, if mark == "check" { k.accent } else { k.muted }) }
+    }
 }
 
 priv fn save_pins(mut s: PinsState) needs { std.sys.Fs } {
@@ -183,7 +203,10 @@ priv fn run_pin_manager(bar: bool) -> u8 needs { std.sys.Env, std.sys.Fs, ui.Win
 }
 
 priv fn draw_desktop_pins(s: PinsState, mut v: ui.View<PinsMsg>) {
-    let button = desk_button(mut v, s.palette)
+    let k = look_of(s.palette)
+    let tile = v.style(ui.Style { bg: .Some(k.surface.with_alpha(0.82)), hover_bg: .Some(k.raised), pressed_bg: .Some(k.press), radius: 12.0 })
+    let tag = v.style(ui.Style { bg: .Some(k.surface.with_alpha(0.82)), radius: 7.0, pad: ui.Insets.xy(10.0, 4.0) })
+    let face = ink_style(mut v, k.text, 12.0, ui.FACE_MEDIUM)
     v.col("desktop", ui.Box { w: .Fill, h: .Fill, gap: 7.0 }) { mut v =>
         v.on_right_click(.Manage)
         let groups: Vec<str> = []
@@ -192,20 +215,18 @@ priv fn draw_desktop_pins(s: PinsState, mut v: ui.View<PinsMsg>) {
             v.scroll("scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("groups", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
                     for j in 0..groups.len() {
-                        let group = groups[j].clone()
-                        if !group.is_empty() { v.text("group-$j", group, button) }
-                        let columns: Vec<ui.GridTrack> = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
-                        v.grid("grid-$j", ui.Box { w: .Fill, gap: 6.0 }, columns.view_of()) { mut v =>
+                        if !groups[j].is_empty() { v.row_at("tag", j, ui.Box { w: .Hug, style: tag }) { mut v => v.text("group", groups[j], face) } }
+                        let columns: [ui.GridTrack; 4] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
+                        v.grid("grid-$j", ui.Box { w: .Fill, gap: 8.0 }, columns) { mut v =>
                             for i in 0..s.pins.len() {
                                 let pin = s.pins[i]
-                                if pin.group == group {
-                                    v.row("pin-$i", ui.Box { w: .Fill, style: button }) { mut v =>
+                                if pin.group == groups[j] {
+                                    v.col_at("pin", i, ui.Box { w: .Fill, h: .Fixed(86.0), gap: 7.0, align: .Center, justify: .Center, style: tile }) { mut v =>
                                         v.on_click(.Launch { name: pin.name.clone() })
                                         v.on_right_click(.Manage)
-                                        if s.icons.lookup(std.text.ascii_lower_str(pin.name)) is .Some(icon) {
-                                            v.image("icon", ui.Size { w: 27.0, h: 27.0 }, icon)
-                                        }
-                                        v.text("app", truncate_label(pin.name, 12), button)
+                                        v.describe_label(pin.name)
+                                        app_icon(mut v, k, s.icons, pin.name, 40.0)
+                                        v.text("app", truncate_label(pin.name, 13), face)
                                     }
                                 }
                             }
@@ -227,13 +248,14 @@ priv fn run_desktop_pins() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proces
     })
     if !win.is_open() { return 2u8 }
     defer win.close()
-    state.icons = load_app_icons(mut win, "27")
+    state.icons = load_app_icons(mut win, "40")
     let scene = ui.Scene.open<PinsMsg>(1024, 420.0, 365.0)
     let text = ui.OutlineText {}
     let events = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let moving = false
     while !scene.quit {
         let frame = scene.step_host_with(state, mut win, draw_desktop_pins)
-        if !(frame is ui.engine.FrameKind.Idle) || win.has_pending_submit() { let _ = win.present(mut scene, frame, false) }
+        show_frame(mut win, mut scene, frame, mut moving)
         let alive = win.poll_inputs_with(200, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_desktop_pins,
             { mut s, move msg, move cmds => s.pending = .Some(move msg); move cmds })
         if !alive { break }

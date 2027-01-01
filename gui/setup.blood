@@ -101,148 +101,255 @@ priv fn load_setup(mut s: SetupState) needs { std.sys.Env, std.sys.Fs, std.sys.P
     s.email = if email.len() == 1 { email[0].clone() } else { "" }
 }
 
-priv fn setup_choices(s: SetupState, group: u64, title: str, options: [str], button: ui.StyleId, mut v: ui.View<SetupMsg>) {
-    v.row("row-$group", ui.Box { w: .Fill, gap: 7.0, align: .Center }) { mut v =>
-        v.row("label", ui.Box { w: .Fixed(85.0) }) { mut v => v.text("text", title, button) }
+priv fn setup_name(value: str) -> str {
+    match value {
+        "nano" => "Nano", "nvim" => "Neovim", "foot" => "Foot", "ghostty" => "Ghostty", "bash" => "Bash", "zsh" => "Zsh", "fish" => "Fish"
+        "chromium" => "Chromium", "firefox" => "Firefox", "none" => "None", "codex" => "Codex", "claude" => "Claude", "gemini" => "Gemini", "opencode" => "OpenCode"
+        _ => value.clone()
+    }
+}
+
+priv fn setup_choices(s: SetupState, k: Look, group: u64, title: str, options: [str], mut v: ui.View<SetupMsg>) {
+    let name = ink_style(mut v, k.text, 13.0, ui.FACE_MEDIUM)
+    v.row_at("row", group, ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+        v.text_box("text", title, .Fixed(104.0), .Hug, name)
         for option in options {
             let value = option.clone()
             let installed = s.installed.contains(value)
             if group != 4 || value == "none" || installed || s.defaults[group] == value {
                 let current = s.defaults[group] == value
-                let name = if value == "none" || installed { value.clone() } else if group == 4 { "$value (missing)" } else { "$value (install)" }
-                let label = if current { "✓ $name" } else { name }
-                v.toggle_on_styled("choice-$value", label, current, button,
-                    { _ => .Choose { group, value: value.clone() } })
+                let label = if value == "none" || installed { setup_name(value) } else if group == 4 { "${setup_name(value)} · missing" } else { "${setup_name(value)} · will install" }
+                chip(mut v, k, "choice-$value", label, current, .Choose { group, value: value.clone() })
             }
         }
     }
 }
 
+/// A caption above its field.
+@inline
+priv fn setup_field(mut v: ui.View<SetupMsg>, k: Look, key: str, label: str, hint: str, value: str, send: |move str| -> SetupMsg) {
+    v.col("$key-box", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+        caption(mut v, k, "label", label)
+        let st = field_style(mut v, k, value)
+        v.field(key, hint, value, ui.FieldSpec { style: st, h: .Fixed(34.0) }, { move next => send(move next) })
+    }
+}
+
+@inline
+priv fn setup_card(mut v: ui.View<SetupMsg>, k: Look, key: str, title: str, note: str, body: |mut ui.View<SetupMsg>| -> ()) {
+    let card = card_style(mut v, k)
+    let head = ink_style(mut v, k.text, 14.5, ui.FACE_SEMIBOLD)
+    let small = ink_style(mut v, k.muted, 12.0, ui.FACE_REGULAR)
+    v.col(key, ui.Box { w: .Fill, h: .Hug, gap: 11.0, style: card }) { mut v =>
+        v.col("head", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("title", title, head)
+            if !note.is_empty() { v.text("note", note, small) }
+        }
+        body(mut v)
+    }
+}
+
 priv fn draw_setup(s: SetupState, mut v: ui.View<SetupMsg>) {
-    let root = desk_surface(mut v, s.palette)
-    let button = desk_button(mut v, s.palette)
-    v.col("root", ui.Box { w: .Fill, h: .Fill, style: root, gap: 12.0 }) { mut v =>
-        v.row("tabs", ui.Box { gap: 8.0 }) { mut v =>
-            v.toggle_on_styled("defaults", "Defaults", s.tab == .Defaults, button, { _ => .Tab { value: .Defaults } })
-            v.toggle_on_styled("packages", "Packages", s.tab == .Packages, button, { _ => .Tab { value: .Packages } })
-            v.toggle_on_styled("identity", "Git & SSH", s.tab == .Identity, button, { _ => .Tab { value: .Identity } })
-            v.toggle_on_styled("environment", "Variables & Secrets", s.tab == .Environment, button, { _ => .Tab { value: .Environment } })
-            v.toggle_on_styled("backup", "GitHub backup", s.tab == .Backup, button, { _ => .Tab { value: .Backup } })
-        }
-        match s.tab {
-            .Defaults => {
-                setup_choices(s, 0, "Editor", ["nano", "nvim"], button, mut v)
-                setup_choices(s, 1, "Terminal", ["foot", "ghostty"], button, mut v)
-                setup_choices(s, 2, "Shell", ["bash", "zsh", "fish"], button, mut v)
-                setup_choices(s, 3, "Browser", ["chromium", "firefox"], button, mut v)
-                setup_choices(s, 4, "Agent", ["none", "codex", "claude", "gemini", "opencode"], button, mut v)
-                if s.defaults[4] != "none" && s.installed.contains(s.defaults[4]) {
-                    v.button_styled("agent-login", "Sign in to selected agent", button, .AgentLogin)
-                }
-                v.row("fonts", ui.Box { gap: 7.0 }) { mut v =>
-                    v.text("label", "Terminal font", button)
-                    let keys: Vec<str> = ["jetbrains", "fira", "cascadia", "geist"]
-                    let labels: Vec<str> = ["JetBrains", "Fira Code", "Cascadia", "Geist Mono"]
-                    for i in 0..keys.len() {
-                        let value = keys[i].clone()
-                        v.toggle_on_styled("font-$i", labels[i], s.font == value, button, { _ => .Font { value: value.clone() } })
+    let k = look_of(s.palette)
+    let root = page_style(mut v, k, 0.0)
+    let body = v.style(ui.Style { pad: ui.Insets { left: 22.0, top: 18.0, right: 22.0, bottom: 18.0 } })
+    let foot = v.style(ui.Style { bg: .Some(k.surface), pad: ui.Insets.xy(18.0, 0.0) })
+    let note = ink_style(mut v, k.text, 12.5, ui.FACE_REGULAR)
+    let tabs: [SetupTab; 5] = [.Defaults, .Packages, .Identity, .Environment, .Backup]
+    let rows: [(str, str, str); 5] = [("defaults", "adjust", "Defaults"), ("packages", "package", "Packages"), ("identity", "key", "Git & SSH"), ("environment", "lock", "Variables & secrets"), ("backup", "cloud", "GitHub backup")]
+    let active: u64 = 0
+    for i in 0..5 { if tabs[i] == s.tab { active = i } }
+    v.row("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        side_nav(mut v, k, 196.0, "Setup", rows, active, { i => .Tab { value: tabs[i] } })
+        v.col("main", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.scroll("page-$active", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("body", ui.Box { w: .Fill, h: .Hug, gap: 14.0, style: body }) { mut v =>
+                    match s.tab {
+                        .Defaults => draw_setup_defaults(s, k, mut v)
+                        .Packages => draw_setup_packages(s, k, mut v)
+                        .Identity => draw_setup_identity(s, k, mut v)
+                        .Environment => draw_setup_variables(s, k, mut v)
+                        .Backup => draw_setup_backup(s, k, mut v)
                     }
                 }
-                v.row("shortcuts", ui.Box { gap: 8.0 }) { mut v =>
-                    v.toggle_on_styled("standard", "Standard shortcuts", s.shortcuts == "standard", button, { _ => .Shortcuts { value: "standard" } })
-                    v.toggle_on_styled("letters", "Letter shortcuts (Super + S, D, F, W)", s.shortcuts == "letters", button, { _ => .Shortcuts { value: "letters" } })
-                }
-                v.toggle_on_styled("blood-tools", if s.blood_tools { "✓ Install Blood and Bloodbank" } else { "Install Blood and Bloodbank" }, s.blood_tools, button, { _ => .BloodTools })
-                v.row("profile", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                    v.field("profile-name", "Profile name (optional)", s.profile, ui.FieldSpec {}, { move value => .Profile { value: move value } })
-                    v.button_styled("load", "Load profile", button, .LoadProfile)
-                }
-                if !s.profiles.is_empty() { v.text("saved-profiles", "Saved profiles: ${std.text.join(s.profiles, ", ")}", button) }
-                v.row("apply", ui.Box { gap: 8.0 }) { mut v =>
-                    v.button_styled("save", "Review and apply defaults", button, .ApplyDefaults)
-                    v.button_styled("refresh", "Reload saved settings", button, .Reload)
-                }
             }
-            .Packages => {
-                v.field("package-query", "Package name or search term", s.query, ui.FieldSpec {}, { move value => .PackageQuery { value: move value } })
-                v.row("package-actions", ui.Box { gap: 8.0 }) { mut v =>
-                    for action in ["search", "install", "remove", "update"] {
-                        let label = match action { "search" => "Search", "install" => "Install", "remove" => "Remove", _ => "Update system" }
-                        v.button_styled("action-$action", label, button, .PackageAction { value: action.clone() })
-                    }
-                }
-                v.scroll("package-list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    for result in s.results {
-                        let parts = result.split("\t")
-                        if parts.len() == 2 {
-                            v.button_styled("result-${parts[0]}", "${parts[0]}  ·  ${parts[1]}", button, .PackagePick { value: parts[0].clone() })
-                        }
-                    }
-                    let packages = setup_packages()
-                    let columns: Vec<ui.GridTrack> = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
-                    v.grid("packages", ui.Box { w: .Fill, gap: 6.0 }, columns.view_of()) { mut v =>
-                        for i in 0..packages.len() {
-                            v.toggle_on_styled("pkg-$i", packages[i], s.selected[i], button, { _ => .Toggle { index: i } })
-                        }
-                    }
-                    v.button_styled("install", "Review and install selected packages", button, .ApplyPackages)
-                }
-            }
-            .Identity => {
-                v.field("name", "Name", s.name, ui.FieldSpec {}, { move value => .Name { value: move value } })
-                v.field("email", "Email", s.email, ui.FieldSpec {}, { move value => .Email { value: move value } })
-                v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
-                    v.button_styled("save", "Save Git identity", button, .SaveGit)
-                    v.button_styled("ssh", "Generate SSH key", button, .Ssh)
-                    v.button_styled("copy", "Copy public key", button, .IdentityAction { value: "ssh-copy" })
-                    v.button_styled("add", "Unlock key for this session", button, .IdentityAction { value: "ssh-add" })
-                }
-                v.row("github", ui.Box { gap: 8.0 }) { mut v =>
-                    v.button_styled("register", "GitHub SSH settings", button, .IdentityAction { value: "ssh-register" })
-                    v.button_styled("test", "Test GitHub SSH", button, .IdentityAction { value: "ssh-test" })
-                }
-            }
-            .Environment => {
-                v.field("scope", "user or absolute project directory", s.scope, ui.FieldSpec {}, { move value => .Scope { value: move value } })
-                v.field("variable", "Variable name", s.variable, ui.FieldSpec {}, { move value => .Variable { value: move value } })
-                v.field("value", "Nonsecret value", s.env_value, ui.FieldSpec {}, { move value => .EnvValue { value: move value } })
-                v.row("environment-actions", ui.Box { gap: 8.0 }) { mut v =>
-                    v.button_styled("list", "List variables", button, .EnvAction { value: "env-list" })
-                    v.button_styled("save", "Save variable", button, .EnvAction { value: "env-save" })
-                    v.button_styled("delete", "Remove variable", button, .EnvAction { value: "env-delete" })
-                }
-                v.row("secret-actions", ui.Box { gap: 8.0 }) { mut v =>
-                    v.button_styled("save", "Set secret in keyring", button, .EnvAction { value: "secret-save" })
-                    v.button_styled("delete", "Remove secret", button, .EnvAction { value: "secret-delete" })
-                }
-                v.text("usage", "User variables load in new shells. Project variables and secrets are loaded per command with hemos-workspace.", button)
-            }
-            .Backup => {
-                v.text("scope", "Back up hemOS developer preferences and named profiles.", button)
-                v.text("privacy", "Credentials and personal dotfiles stay on this machine.", button)
-                v.button_styled("github-login", "Connect GitHub", button, .GithubLogin)
-                v.field("repo", "Private repository (owner/repo)", s.repo, ui.FieldSpec {}, { move value => .Repo { value: move value } })
-                v.row("backup-actions", ui.Box { gap: 8.0 }) { mut v =>
-                    v.button_styled("upload", "Review backup", button, .Backup)
-                    v.button_styled("download", "Restore profiles", button, .Restore)
-                }
-                v.text("optional", "Backup runs only when you choose it.", button)
-                v.text("project-scope", "Project variable: ${s.scope} / ${s.variable}. Choose it in Variables & Secrets.", button)
-                v.row("project-backup-actions", ui.Box { gap: 8.0 }) { mut v =>
-                    v.button_styled("project-upload", "Back up selected project variable", button, .EnvAction { value: "project-backup" })
-                    v.button_styled("project-download", "Restore selected project variable", button, .EnvAction { value: "project-restore" })
+            if !s.notice.is_empty() {
+                hairline(mut v, k, "line")
+                v.row("notice", ui.Box { w: .Fill, h: .Fixed(38.0), gap: 9.0, align: .Center, style: foot }) { mut v =>
+                    icon(mut v, "icon", "info", 15.0, k.accent)
+                    v.text("text", truncate_label(s.notice, 92), note)
                 }
             }
         }
-        if !s.notice.is_empty() { v.text("notice", s.notice, button) }
     }
     v.key(.Escape, ui.Mods {}, .Quit)
+}
+
+priv fn draw_setup_defaults(s: SetupState, k: Look, mut v: ui.View<SetupMsg>) {
+    setup_card(mut v, k, "apps", "Default apps", "Used by the terminal, shortcuts and developer tools") { mut v =>
+        setup_choices(s, k, 0, "Editor", ["nano", "nvim"], mut v)
+        setup_choices(s, k, 1, "Terminal", ["foot", "ghostty"], mut v)
+        setup_choices(s, k, 2, "Shell", ["bash", "zsh", "fish"], mut v)
+        setup_choices(s, k, 3, "Browser", ["chromium", "firefox"], mut v)
+        setup_choices(s, k, 4, "Coding agent", ["none", "codex", "claude", "gemini", "opencode"], mut v)
+        v.row("extra", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            v.spacer("in", .Fixed(104.0), .Fixed(1.0))
+            chip(mut v, k, "blood", if s.blood_tools { "Blood tools will install" } else { "Also install Blood tools" }, s.blood_tools, .BloodTools)
+            if s.defaults[4] != "none" && s.installed.contains(s.defaults[4]) { push(mut v, k, "login", "user", "Sign in to ${setup_name(s.defaults[4])}", .Plain, .AgentLogin) }
+        }
+        v.row("apply", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            v.space()
+            push(mut v, k, "reload", "refresh", "Undo changes", .Plain, .Reload)
+            push(mut v, k, "save", "check", "Apply", .Primary, .ApplyDefaults)
+        }
+    }
+    setup_card(mut v, k, "look", "Terminal and keyboard", "Saved as soon as you choose") { mut v =>
+        let name = ink_style(mut v, k.text, 13.0, ui.FACE_MEDIUM)
+        v.row("fonts", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            v.text_box("text", "Font", .Fixed(104.0), .Hug, name)
+            let fonts: [(str, str); 4] = [("jetbrains", "JetBrains"), ("fira", "Fira Code"), ("cascadia", "Cascadia"), ("geist", "Geist Mono")]
+            for (key, label) in fonts { chip(mut v, k, key, label, s.font == key, .Font { value: key.clone() }) }
+        }
+        v.row("shortcuts", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            v.text_box("text", "Shortcuts", .Fixed(104.0), .Hug, name)
+            chip(mut v, k, "standard", "Standard", s.shortcuts == "standard", .Shortcuts { value: "standard" })
+            chip(mut v, k, "letters", "Letters: Super + S, D, F, W", s.shortcuts == "letters", .Shortcuts { value: "letters" })
+        }
+    }
+    setup_card(mut v, k, "profiles", "Profiles", "Keep these choices under a name and load them later") { mut v =>
+        v.row("profile", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .End }) { mut v =>
+            setup_field(mut v, k, "name", "Profile name", "Optional. Saved when you apply.", s.profile, { move value => .Profile { value: move value } })
+            push(mut v, k, "load", "download", "Load", .Plain, .LoadProfile)
+        }
+        if !s.profiles.is_empty() {
+            v.row("saved", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+                for i in 0..std.num.min(s.profiles.len(), 6) { chip(mut v, k, "saved-$i", s.profiles[i], s.profile == s.profiles[i], .Profile { value: s.profiles[i].clone() }) }
+            }
+        }
+    }
+}
+
+priv fn draw_setup_packages(s: SetupState, k: Look, mut v: ui.View<SetupMsg>) {
+    setup_card(mut v, k, "find", "Find a package", "Everything in the Arch repositories") { mut v =>
+        v.row("search", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            let st = field_style(mut v, k, s.query)
+            v.field("query", "Name or search term", s.query, ui.FieldSpec { style: st, h: .Fixed(34.0) }, { move value => .PackageQuery { value: move value } })
+            v.on_key(.Enter, ui.Mods {}, .PackageAction { value: "search" })
+            push(mut v, k, "go", "search", "Search", .Primary, .PackageAction { value: "search" })
+        }
+        for i in 0..s.results.len() {
+            let parts = s.results[i].split("\t")
+            if parts.len() == 2 {
+                let active = s.query == parts[0]
+                let row = v.style(ui.Style { bg: .Some(if active { ui.Color.over_srgb(k.surface, k.accent, 0.17) } else { ui.Color.clear() }), hover_bg: .Some(k.hover), radius: 7.0, pad: ui.Insets.xy(10.0, 0.0) })
+                let name = ink_style(mut v, k.text, 13.0, ui.FACE_MEDIUM)
+                let note = ink_style(mut v, k.muted, 12.0, ui.FACE_REGULAR)
+                v.row_at("result", i, ui.Box { w: .Fill, h: .Fixed(32.0), gap: 10.0, align: .Center, style: row }) { mut v =>
+                    v.on_click(.PackagePick { value: parts[0].clone() })
+                    icon(mut v, "icon", "package", 15.0, if active { k.accent } else { k.muted })
+                    v.text("name", parts[0], name)
+                    v.text("about", truncate_label(parts[1], 62), note)
+                }
+            }
+        }
+        v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            if !s.query.trim().is_empty() {
+                push(mut v, k, "install", "download", "Install ${truncate_label(s.query.trim(), 22)}", .Plain, .PackageAction { value: "install" })
+                push(mut v, k, "remove", "trash", "Remove", .Plain, .PackageAction { value: "remove" })
+            }
+            v.space()
+            push(mut v, k, "update", "refresh", "Update everything", .Plain, .PackageAction { value: "update" })
+        }
+    }
+    let count: u64 = 0
+    for on in s.selected { if on { count += 1 } }
+    setup_card(mut v, k, "popular", "Popular developer tools", "Pick any number, then install them together") { mut v =>
+        let names = setup_packages()
+        let tracks: [ui.GridTrack; 4] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
+        v.grid("grid", ui.Box { w: .Fill, gap: 8.0 }, tracks) { mut v => for i in 0..names.len() { chip(mut v, k, "pkg-$i", names[i], s.selected[i], .Toggle { index: i }, true) } }
+        v.row("apply", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            v.space()
+            push(mut v, k, "install", "download", if count == 0 { "Install selected" } else { "Install $count selected" }, if count == 0 { .Plain } else { .Primary }, .ApplyPackages)
+        }
+    }
+}
+
+priv fn draw_setup_identity(s: SetupState, k: Look, mut v: ui.View<SetupMsg>) {
+    setup_card(mut v, k, "git", "Git identity", "Shown on every commit you make") { mut v =>
+        v.row("fields", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+            setup_field(mut v, k, "name", "Name", "Your name", s.name, { move value => .Name { value: move value } })
+            setup_field(mut v, k, "email", "Email", "you@example.com", s.email, { move value => .Email { value: move value } })
+        }
+        v.row("apply", ui.Box { w: .Fill, h: .Hug }) { mut v => v.space(); push(mut v, k, "save", "check", "Save", .Primary, .SaveGit) }
+    }
+    setup_card(mut v, k, "ssh", "SSH key", "Lets this computer sign in to GitHub and servers without a password") { mut v =>
+        v.row("make", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            push(mut v, k, "new", "key", "Create a key", .Primary, .Ssh)
+            push(mut v, k, "copy", "copy", "Copy public key", .Plain, .IdentityAction { value: "ssh-copy" })
+            push(mut v, k, "unlock", "lock", "Unlock for this session", .Plain, .IdentityAction { value: "ssh-add" })
+        }
+        v.row("hub", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            push(mut v, k, "add", "share", "Add it to GitHub", .Plain, .IdentityAction { value: "ssh-register" })
+            push(mut v, k, "test", "check", "Test the connection", .Plain, .IdentityAction { value: "ssh-test" })
+        }
+    }
+}
+
+priv fn draw_setup_variables(s: SetupState, k: Look, mut v: ui.View<SetupMsg>) {
+    setup_card(mut v, k, "where", "Where it applies", "All your shells, or one project folder") { mut v =>
+        v.row("scopes", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            chip(mut v, k, "user", "All my shells", s.scope.trim() == "user", .Scope { value: "user" })
+            let st = field_style(mut v, k, if s.scope == "user" { "" } else { s.scope })
+            v.field("scope", "or a project folder, such as /home/you/Projects/app", if s.scope == "user" { "" } else { s.scope }, ui.FieldSpec { style: st, h: .Fixed(34.0) }, { move value => .Scope { value: move value } })
+        }
+    }
+    setup_card(mut v, k, "variable", "Variable or secret", "Secrets go in the keyring and are typed in the terminal, never here") { mut v =>
+        v.row("fields", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+            setup_field(mut v, k, "variable", "Name", "API_URL", s.variable, { move value => .Variable { value: move value } })
+            setup_field(mut v, k, "value", "Value, not for secrets", "https://example.com", s.env_value, { move value => .EnvValue { value: move value } })
+        }
+        v.row("plain", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            push(mut v, k, "save", "check", "Save variable", .Primary, .EnvAction { value: "env-save" })
+            push(mut v, k, "delete", "trash", "Remove variable", .Plain, .EnvAction { value: "env-delete" })
+            push(mut v, k, "list", "list", "Show all", .Plain, .EnvAction { value: "env-list" })
+        }
+        v.row("secret", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            push(mut v, k, "set", "lock", "Save a secret", .Plain, .EnvAction { value: "secret-save" })
+            push(mut v, k, "unset", "trash", "Remove the secret", .Plain, .EnvAction { value: "secret-delete" })
+        }
+        let note = ink_style(mut v, k.muted, 12.0, ui.FACE_REGULAR)
+        v.text("usage", "Project variables and secrets load when you run a command with hemos-workspace.", note)
+    }
+}
+
+priv fn draw_setup_backup(s: SetupState, k: Look, mut v: ui.View<SetupMsg>) {
+    setup_card(mut v, k, "profiles", "Back up your setup", "Saves your choices and profiles. Passwords and personal files never leave this computer.") { mut v =>
+        v.row("where", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .End }) { mut v =>
+            setup_field(mut v, k, "repo", "Private GitHub repository", "owner/name", s.repo, { move value => .Repo { value: move value } })
+            push(mut v, k, "login", "user", "Connect GitHub", .Plain, .GithubLogin)
+        }
+        v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+            push(mut v, k, "upload", "cloud", "Back up", .Primary, .Backup)
+            push(mut v, k, "download", "download", "Restore", .Plain, .Restore)
+        }
+    }
+    setup_card(mut v, k, "project", "One project variable", "") { mut v =>
+        let note = ink_style(mut v, k.muted, 12.5, ui.FACE_REGULAR)
+        if s.variable.trim().is_empty() { v.text("none", "Name one in Variables & secrets first.", note) }
+        else {
+            v.text("which", "${s.variable.trim()} in ${truncate_label(s.scope, 60)}", note)
+            v.row("actions", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                push(mut v, k, "upload", "cloud", "Back up variable", .Plain, .EnvAction { value: "project-backup" })
+                push(mut v, k, "download", "download", "Restore variable", .Plain, .EnvAction { value: "project-restore" })
+            }
+        }
+    }
 }
 
 priv fn run_setup() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
     let state = SetupState { palette: read_native_palette(), selected: Vec.filled(setup_packages().len(), false) }
     load_setup(mut state)
-    ui.app.run("hemOS Setup", 790.0, 650.0, move state, draw_setup,
+    ui.app.run("hemOS Setup", 900.0, 660.0, move state, draw_setup,
         { mut s, move msg, mut cmds =>
             let backup = msg == .Backup
             match move msg {

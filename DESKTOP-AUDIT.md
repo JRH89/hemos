@@ -30,7 +30,7 @@ The USB desktop booted and other controls worked. Wi-Fi did not work on the user
 ## Key paths
 
 - gui/bar.blood, gui/quick_settings.blood, gui/calendar.blood
-- gui/essentials.blood, gui/editor.blood, gui/media.blood, gui/setup.blood
+- gui/files.blood, gui/editor.blood, gui/media.blood, gui/setup.blood
 - gui/pins.blood, gui/icons.blood, compositor/main.c
 - iso/packages.x86_64, iso/build-iso.sh, iso/airootfs/usr/local/bin/hemos-install
 - Latest USB preview before this audit: out/hemos-0.7.0-native-usb-preview-x86_64.iso

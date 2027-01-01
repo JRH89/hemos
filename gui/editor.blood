@@ -382,7 +382,6 @@ priv fn paint_code(s: EditorState, k: Look, mut v: ui.View<EdMsg>, high: f32) {
     let wide = s.view_w
     let caret_row = row_of(t, t.sel.caret)
     let font = ui.Font { size_pt: s.size, face: CODE_FACE, explicit_face: true }
-    let small = ui.Font { size_pt: s.size - 1.5, face: CODE_FACE, explicit_face: true, align: .Right }
     let text_dy = (lh - s.size * 1.32) * 0.5
     let first = (t.top / lh).to_u64()
     let last = std.num.min(((t.top + high) / lh).to_u64() + 1, t.rows.len())
@@ -627,17 +626,18 @@ priv fn draw_tabs(s: EditorState, k: Look, mut v: ui.View<EdMsg>) {
 
 priv fn draw_find(s: EditorState, k: Look, mut v: ui.View<EdMsg>) {
     let bar = bar_style(mut v, k)
-    let field = field_style(mut v, k)
     let note = ink_style(mut v, if !s.query.is_empty() && s.found.is_empty() { k.accent } else { k.muted }, 12.0, ui.FACE_REGULAR)
     let rows: f32 = if s.bar == .Replace { 89.0 } else { 46.0 }
     v.col("find-bar", ui.Box { w: .Fill, h: .Fixed(rows), style: bar }) { mut v =>
         v.row("first", ui.Box { w: .Fill, h: .Fixed(46.0), gap: 6.0, align: .Center }) { mut v =>
             if s.bar == .GoTo {
+                let field = field_style(mut v, k, s.line)
                 v.field("line", "Line number", s.line, ui.FieldSpec { style: field, w: .Fixed(160.0), h: .Fixed(32.0) }, { move value => .Line { value: move value } })
                 v.on_key(.Enter, ui.Mods {}, .Do { cmd: .AcceptGoTo })
                 push(mut v, k, "go", "", "Go to line", .Primary, .Do { cmd: .AcceptGoTo })
                 v.text("of", "of ${s.tabs[s.at].doc.line_count()}", note)
             } else {
+                let field = field_style(mut v, k, s.query)
                 v.field("query", "Find", s.query, ui.FieldSpec { style: field, w: .Fixed(260.0), h: .Fixed(32.0) }, { move value => .Query { value: move value } })
                 v.on_key(.Enter, ui.Mods {}, .Do { cmd: .FindNext })
                 v.on_key(.Enter, ui.Mods { shift: true }, .Do { cmd: .FindPrevious })
@@ -657,6 +657,7 @@ priv fn draw_find(s: EditorState, k: Look, mut v: ui.View<EdMsg>) {
         }
         if s.bar == .Replace {
             v.row("second", ui.Box { w: .Fill, h: .Fixed(42.0), gap: 6.0 }) { mut v =>
+                let field = field_style(mut v, k, s.swap)
                 v.field("swap", "Replace with", s.swap, ui.FieldSpec { style: field, w: .Fixed(260.0), h: .Fixed(32.0) }, { move value => .Swap { value: move value } })
                 v.on_key(.Enter, ui.Mods {}, .Do { cmd: .ReplaceOne })
                 push(mut v, k, "one", "", "Replace", .Plain, .Do { cmd: .ReplaceOne })
@@ -1334,6 +1335,7 @@ priv fn run_editor(initial: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
     scene.later.push(ui.engine.Later<EdMsg> { due_ns: 0, msg: .Refocus })
     let text = ui.OutlineText {}
     let events = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let moving = false
     while !scene.quit {
         let size = scene.vp()
         if size.w != state.view_w || size.h != state.view_h {
@@ -1343,9 +1345,7 @@ priv fn run_editor(initial: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.
             scene.invalidate()
         }
         let frame = scene.step_host_with(state, mut win, draw_editor)
-        if !(frame is ui.engine.FrameKind.Idle) || win.has_pending_submit() {
-            let _ = win.present(mut scene, frame, false)
-        }
+        show_frame(mut win, mut scene, frame, mut moving)
         let alive = win.poll_inputs_with(1000, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_editor,
             { mut s, move msg, move cmds =>
                 let c = move cmds

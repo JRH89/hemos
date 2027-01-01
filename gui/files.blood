@@ -1,0 +1,980 @@
+/// The file manager: folders, thumbnails, search, clipboard, archives and the Trash.
+namespace hemos_gui
+
+@derive(Copy, Eq)
+priv enum FileCmd {
+    Back, Forward, Up, Home, Refresh, Trash, Hidden, View, Address, Find, NewFolder, NewFile, Rename, Confirm
+    Open, Copy, Cut, Paste, Archive, Extract, Delete, SelectAll, Restore, Purge, EmptyTrash, Info, Terminal, Cancel
+}
+
+@derive(Eq)
+priv enum FileMsg {
+    Do { cmd: FileCmd }
+    Go { path: str }
+    Press { at: u64, clicks: u32, add: bool, range: bool }
+    Menu { at: u64, x: f32, y: f32 }
+    Blank
+    BlankMenu { x: f32, y: f32 }
+    Name { value: str }
+    Query { value: str }
+    Address { value: str }
+    Sort { by: u64 }
+    Arrow { x: i64, y: i64, grow: bool }
+    Refocus
+    Quit
+}
+
+/// One row of a folder or of the Trash, where `uri` names the trashed item.
+priv struct FileRow { name: str, folder: bool, bytes: u64 = 0, changed: i64 = 0, uri: str = "", from: str = "" }
+
+priv struct FileState {
+    palette: hemos.ThemePalette
+    home: str = "/"
+    dir: str = "/"
+    back: Vec<str> = []
+    forward: Vec<str> = []
+    rows: Vec<FileRow> = []
+    /// Indexes into `rows` that match the search.
+    shown: Vec<u64> = []
+    picked: Vec<str> = []
+    /// Where keyboard and range selection start, in `shown`.
+    at: u64 = 0
+    trash: bool = false
+    grid: bool = true
+    hidden: bool = false
+    finding: bool = false
+    query: str = ""
+    addressing: bool = false
+    address: str = ""
+    sort: u64 = 0
+    /// "new", "file", "rename", "purge", "empty" or "info"; empty when no dialog is open.
+    sheet: str = ""
+    name: str = ""
+    problem: str = ""
+    menu: bool = false
+    menu_x: f32 = 0.0
+    menu_y: f32 = 0.0
+    clip: Vec<str> = []
+    cut: bool = false
+    notice: str = ""
+    top: f32 = 0.0
+    w: f32 = 940.0
+    h: f32 = 620.0
+    thumbs: Map<str, ui.ImageId> = Map.new()
+    tried: Vec<str> = []
+    queue: Vec<FileMsg> = []
+    focus: ui.Id = ui.Id.none()
+    reveal: bool = false
+    today: i64 = 0
+}
+
+priv fn files_field() -> ui.Id { ui.key("app").child("sheet").child("card").child("body").child("name") }
+
+priv fn visible_file(name: str, hidden: bool) -> bool {
+    name != "." && name != ".." && (hidden || !name.starts_with("."))
+}
+
+priv fn valid_file_name(name: str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
+}
+
+priv fn open_document(mode: str, file: str) needs { std.sys.Process } {
+    let cmd = std.sys.command("sh")
+    cmd.args = ["-c", "nohup hemos-app \"$$@\" >/dev/null 2>&1 &", "hemos-app", mode.clone(), file.clone()]
+    let _ = (try std.sys.Process.run(cmd)).ok()
+}
+
+/// A name not yet used in `dir`: "Notes.txt" becomes "Notes 2.txt".
+priv fn free_name(dir: str, name: str) -> str needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(std.path.join(dir, name)) ?? true) { return name.clone() }
+    let dot = name.len()
+    for i in 1..name.len() { if name.byte(i) == 46u8 { dot = i } }
+    for n in 2..1000 {
+        let next = "${name[0..dot]} $n${name[dot..name.len()]}"
+        if !(std.sys.Fs.exists(std.path.join(dir, next)) ?? true) { return next }
+    }
+    name.clone()
+}
+
+/// Runs `program` and reports whether it succeeded.
+priv fn run_ok(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    let out: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    out.is_some()
+}
+
+priv fn file_cols(s: FileState) -> u64 {
+    if s.grid && !s.trash { std.num.max(((s.w - 190.0 - 24.0) / 128.0).to_u64(), 1) } else { 1 }
+}
+
+priv fn file_row_h(s: FileState) -> f32 { if s.grid && !s.trash { 122.0 } else { 34.0 } }
+
+priv fn files_filter(mut s: FileState) {
+    let out: Vec<u64> = []
+    let want = std.text.ascii_lower_str(s.query.trim())
+    for i in 0..s.rows.len() {
+        if want.is_empty() || std.text.ascii_lower_str(s.rows[i].name).contains(want) { out.push(i) }
+    }
+    s.shown = move out
+    if s.at >= s.shown.len() { s.at = 0 }
+}
+
+/// Sorts "note 2" before "note 10" by padding every number.
+priv fn natural_key(name: str) -> str {
+    let low = std.text.ascii_lower_str(name)
+    let out = ""
+    let i: u64 = 0
+    while i < low.len() {
+        let end = i
+        while end < low.len() && low.byte(end) >= 48u8 && low.byte(end) <= 57u8 { end += 1 }
+        if end > i {
+            for _ in (end - i)..12 { out.push("0") }
+            out.push(low[i..end])
+            i = end
+        } else {
+            let next = i + 1
+            while next < low.len() && !low.is_char_boundary(next) { next += 1 }
+            out.push(low[i..next])
+            i = next
+        }
+    }
+    out
+}
+
+priv fn files_sort(mut s: FileState) {
+    let by = s.sort
+    std.sort.sort_by_key(mut s.rows.items.slice_mut(0, s.rows.len())) { e =>
+        let group = if e.folder { "0" } else { "1" }
+        let name = natural_key(e.name)
+        // Padding makes text order match number order; newest and largest come first.
+        let value = if by == 1 { 9000000000000000000 - std.num.min(e.changed.to_u64(), 8000000000000000000) } else { 9000000000000000000 - std.num.min(e.bytes, 8000000000000000000) }
+        if by == 0 { "$group$name" } else { "$group$value$name" }
+    }
+    files_filter(mut s)
+}
+
+priv fn files_list(mut s: FileState, dir: str) -> bool needs { std.sys.Fs } {
+    let .Some(entries) = (try std.sys.Fs.list(dir)).ok() else { s.notice = "That folder can't be opened"; return false }
+    let rows: Vec<FileRow> = []
+    for e in entries {
+        if !visible_file(e.name, s.hidden) { continue }
+        let row = FileRow { name: e.name.clone(), folder: e.kind == .Dir }
+        if (try std.sys.Fs.stat(std.path.join(dir, e.name))).ok() is .Some(info) {
+            row.folder = info.kind == .Dir
+            row.bytes = info.len
+            row.changed = info.modified.ns
+        }
+        rows.push(move row)
+    }
+    s.rows = move rows
+    s.dir = dir.clone()
+    s.trash = false
+    s.picked.clear()
+    s.menu = false
+    s.at = 0
+    s.tried.clear()
+    files_sort(mut s)
+    true
+}
+
+priv fn files_go(mut s: FileState, dir: str) needs { std.sys.Fs } {
+    let was = if s.trash { "trash:" } else { s.dir.clone() }
+    s.query = ""
+    s.finding = false
+    s.addressing = false
+    s.notice = ""
+    if files_list(mut s, dir) && was != dir {
+        s.back.push(was)
+        s.forward.clear()
+        s.top = 0.0
+        s.reveal = true
+    }
+}
+
+priv fn files_trash(mut s: FileState) needs { std.sys.Process } {
+    let cmd = std.sys.command("gio")
+    cmd.args = ["trash", "--list"]
+    s.rows.clear()
+    s.trash = true
+    s.menu = false
+    s.picked.clear()
+    s.query = ""
+    s.finding = false
+    s.addressing = false
+    s.notice = ""
+    s.top = 0.0
+    s.reveal = true
+    let .Some(out) = (try std.sys.Process.run(cmd)).ok() else { s.notice = "Trash is unavailable"; files_filter(mut s); return }
+    for line in out.stdout.lines() {
+        let parts = line.split("\t")
+        if parts.len() == 2 && parts[0].starts_with("trash:///") {
+            s.rows.push(FileRow { name: std.path.file_name(parts[1]) ?? parts[1].clone(), folder: false, uri: parts[0].clone(), from: std.path.parent(parts[1]) ?? "/" })
+        }
+    }
+    files_sort(mut s)
+}
+
+/// What selection stores for a row: trashed items can share a name, so they use their address.
+priv fn row_key(e: FileRow) -> str { if e.uri.is_empty() { e.name.clone() } else { e.uri.clone() } }
+
+priv fn picked_paths(s: FileState) -> Vec<str> {
+    let out: Vec<str> = []
+    for name in s.picked { out.push(if s.trash { name.clone() } else { std.path.join(s.dir, name) }) }
+    out
+}
+
+priv fn file_open(mut s: FileState, file: str) needs { std.sys.Fs, std.sys.Process } {
+    let .Some(info) = (try std.sys.Fs.stat(file)).ok() else { s.notice = "That item no longer exists"; return }
+    if info.kind == .Dir { files_go(mut s, file); return }
+    if info.kind != .File { s.notice = "That item can't be opened"; return }
+    let name = std.text.ascii_lower_str(file)
+    match file_symbol(name, false) {
+        "video" => {
+            if !run_ok("sh", ["-c", "nohup mpv -- \"$$1\" >/dev/null 2>&1 &", "sh", file.clone()]) { s.notice = "That video can't be opened" }
+        }
+        "archive" => { if name.ends_with(".zip") { s.picked = [std.path.file_name(file) ?? ""]; files_do(mut s, .Extract) } else { s.notice = "Only ZIP archives can be opened here" } }
+        "book" => open_document("pdf", file)
+        "image" => open_document("image", file)
+        _ => open_document("text", file)
+    }
+}
+
+priv fn files_paste(mut s: FileState) needs { std.sys.Fs, std.sys.Process } {
+    if s.clip.is_empty() || s.trash { return }
+    let done: Vec<str> = []
+    let failed: u64 = 0
+    for from in s.clip {
+        let name = std.path.file_name(from) ?? ""
+        if name.is_empty() { continue }
+        // A folder can't go inside itself.
+        if s.dir == from || s.dir.starts_with("$from/") { failed += 1; continue }
+        if s.cut && (std.path.parent(from) ?? "/") == s.dir { continue }
+        let target = free_name(s.dir, name)
+        let dest = std.path.join(s.dir, target)
+        let ok = if s.cut { run_ok("mv", ["-n", "-T", "--", from.clone(), dest.clone()]) } else { run_ok("cp", ["-a", "-n", "-T", "--", from.clone(), dest.clone()]) }
+        if ok { done.push(target) } else { failed += 1 }
+    }
+    if s.cut { s.clip.clear() }
+    let count = done.len()
+    let _ = files_list(mut s, s.dir.clone())
+    s.picked = move done
+    s.notice = if failed > 0 { "$failed ${if failed == 1 { "item" } else { "items" }} couldn't be pasted" } else if count == 1 { "Pasted ${s.picked[0]}" } else { "Pasted $count items" }
+}
+
+priv fn files_confirm(mut s: FileState) needs { std.sys.Fs, std.sys.Process } {
+    if s.sheet == "purge" || s.sheet == "empty" {
+        let args: Vec<str> = if s.sheet == "empty" { ["trash", "--empty"] } else { ["remove", "--"] }
+        if s.sheet == "purge" { for uri in s.picked { args.push(uri.clone()) } }
+        let ok = run_ok("gio", args)
+        files_trash(mut s)
+        s.sheet = ""
+        s.notice = if ok { "Deleted for good" } else { "Some items couldn't be deleted" }
+        return
+    }
+    if s.sheet == "info" || s.sheet.is_empty() { s.sheet = ""; return }
+    let name = s.name.trim()
+    if !valid_file_name(name) { s.problem = "Enter a name without slashes"; return }
+    let dest = std.path.join(s.dir, name)
+    if s.sheet == "rename" && s.picked.len() == 1 && s.picked[0] == name { s.sheet = ""; return }
+    if std.sys.Fs.exists(dest) ?? false { s.problem = "That name is already used here"; return }
+    let ok = match s.sheet {
+        "rename" => (try std.sys.Fs.rename(std.path.join(s.dir, s.picked[0]), dest)).is_ok()
+        "file" => (try std.sys.Fs.write(dest, [])).is_ok()
+        _ => (try std.sys.Fs.create_dir(dest)).is_ok()
+    }
+    if !ok { s.problem = "You can't change this folder"; return }
+    s.sheet = ""
+    let _ = files_list(mut s, s.dir.clone())
+    pick_name(mut s, name)
+}
+
+priv fn pick_name(mut s: FileState, name: str) {
+    s.picked = [name.clone()]
+    for i in 0..s.shown.len() { if s.rows[s.shown[i]].name == name { s.at = i } }
+    s.reveal = true
+}
+
+priv fn files_do(mut s: FileState, cmd: FileCmd) needs { std.sys.Fs, std.sys.Process } {
+    s.menu = false
+    let one = s.picked.len() == 1
+    match cmd {
+        .Back | .Forward => {
+            let here = if s.trash { "trash:" } else { s.dir.clone() }
+            let next = if cmd == .Back { (try s.back.pop()).ok() } else { (try s.forward.pop()).ok() }
+            if next is .Some(dir) {
+                if cmd == .Back { s.forward.push(here) } else { s.back.push(here) }
+                s.query = ""
+                s.finding = false
+                s.top = 0.0
+                s.reveal = true
+                s.notice = ""
+                if dir == "trash:" { files_trash(mut s) } else { let _ = files_list(mut s, dir) }
+            }
+        }
+        .Up => {
+            if s.trash { files_go(mut s, s.home.clone()) }
+            else if s.dir != "/" {
+                let child = std.path.file_name(s.dir) ?? ""
+                files_go(mut s, std.path.parent(s.dir) ?? "/")
+                pick_name(mut s, child)
+            }
+        }
+        .Home => files_go(mut s, s.home.clone())
+        .Refresh => { if s.trash { files_trash(mut s) } else { let _ = files_list(mut s, s.dir.clone()) } }
+        .Trash => {
+            if !s.trash { s.back.push(s.dir.clone()); s.forward.clear() }
+            files_trash(mut s)
+        }
+        .Hidden => { s.hidden = !s.hidden; if !s.trash { let _ = files_list(mut s, s.dir.clone()) } }
+        .View => { s.grid = !s.grid; s.reveal = true }
+        .Address => { s.addressing = true; s.finding = false; s.address = s.dir.clone(); s.focus = ui.key("app").child("main").child("tools").child("address") }
+        .Find => {
+            s.finding = !s.finding
+            s.addressing = false
+            s.query = ""
+            files_filter(mut s)
+            if s.finding { s.focus = ui.key("app").child("main").child("tools").child("query") }
+        }
+        .NewFolder | .NewFile | .Rename => {
+            if s.trash || (cmd == .Rename && !one) { return }
+            s.sheet = match cmd { .NewFolder => "new", .NewFile => "file", _ => "rename" }
+            s.name = match cmd { .NewFolder => "New folder", .NewFile => "Untitled.txt", _ => s.picked[0].clone() }
+            s.problem = ""
+            s.focus = files_field()
+        }
+        .Confirm => files_confirm(mut s)
+        .Open => {
+            if s.trash || s.picked.is_empty() { return }
+            let paths = picked_paths(s)
+            if paths.len() > 12 { s.notice = "Open up to 12 items at a time"; return }
+            for path in paths { if one || !is_folder(path) { file_open(mut s, path) } }
+        }
+        .Copy | .Cut => {
+            if s.trash || s.picked.is_empty() { return }
+            s.clip = picked_paths(s)
+            s.cut = cmd == .Cut
+            let what = if one { s.picked[0].clone() } else { "${s.picked.len()} items" }
+            s.notice = "${if s.cut { "Cut" } else { "Copied" }} $what"
+        }
+        .Paste => files_paste(mut s)
+        .Archive | .Extract => {
+            if !one || s.trash { return }
+            let path = std.path.join(s.dir, s.picked[0])
+            let ok = run_ok("hemos-archive", [if cmd == .Extract { "extract" } else { "create" }, path])
+            let _ = files_list(mut s, s.dir.clone())
+            s.notice = if ok && cmd == .Extract { "Archive extracted" } else if ok { "ZIP created" } else if cmd == .Extract { "That archive couldn't be extracted" } else { "The ZIP couldn't be created" }
+        }
+        .Delete => {
+            if s.picked.is_empty() { return }
+            if s.trash { s.sheet = "purge"; return }
+            let args: Vec<str> = ["trash", "--"]
+            for path in picked_paths(s) { args.push(path.clone()) }
+            let count = s.picked.len()
+            let name = s.picked[0].clone()
+            let ok = run_ok("gio", args)
+            let _ = files_list(mut s, s.dir.clone())
+            s.notice = if !ok { "Some items couldn't be moved to Trash" } else if count == 1 { "Moved $name to Trash" } else { "Moved $count items to Trash" }
+        }
+        .Purge => { if !s.picked.is_empty() { s.sheet = "purge" } }
+        .EmptyTrash => { if !s.rows.is_empty() { s.sheet = "empty" } }
+        .Restore => {
+            let args: Vec<str> = ["trash", "--restore", "--"]
+            for uri in s.picked { args.push(uri.clone()) }
+            let ok = run_ok("gio", args)
+            files_trash(mut s)
+            s.notice = if ok { "Put back where it came from" } else { "Some items couldn't be put back" }
+        }
+        .SelectAll => { s.picked.clear(); for i in s.shown { s.picked.push(row_key(s.rows[i])) } }
+        .Info => { if one { s.sheet = "info" } }
+        .Terminal => { let _ = run_ok("sh", ["-c", "cd -- \"$$1\" && nohup hemos-terminal >/dev/null 2>&1 &", "sh", s.dir.clone()]) }
+        .Cancel => {
+            if !s.sheet.is_empty() { s.sheet = "" }
+            else if s.addressing { s.addressing = false }
+            else if s.finding { s.finding = false; s.query = ""; files_filter(mut s) }
+            else { s.picked.clear(); s.notice = "" }
+        }
+    }
+}
+
+priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(path)).ok() is .Some(info) { info.kind == .Dir } else { false }
+}
+
+priv fn files_on(mut s: FileState, move msg: FileMsg) needs { std.sys.Fs, std.sys.Process } {
+    match move msg {
+        .Do { cmd } => files_do(mut s, cmd)
+        .Go { path } => {
+            let dir = if path.starts_with("~") { "${s.home}${path[1..path.len()]}" } else { move path }
+            file_open(mut s, dir)
+        }
+        .Press { at, clicks, add, range } => {
+            s.menu = false
+            s.notice = ""
+            if at >= s.shown.len() { return }
+            let key = row_key(s.rows[s.shown[at]])
+            if range {
+                s.picked.clear()
+                for i in std.num.min(at, s.at)..std.num.max(at, s.at) + 1 { s.picked.push(row_key(s.rows[s.shown[i]])) }
+                return
+            }
+            s.at = at
+            if add {
+                if s.picked.contains(key) { s.picked = s.picked.filter { k => k != key } } else { s.picked.push(key) }
+                return
+            }
+            s.picked = [key]
+            if clicks == 2u32 && !s.trash { files_do(mut s, .Open) }
+        }
+        .Menu { at, x, y } => {
+            if at >= s.shown.len() { return }
+            let key = row_key(s.rows[s.shown[at]])
+            if !s.picked.contains(key) { s.picked = [key]; s.at = at }
+            s.menu = true
+            s.menu_x = x
+            s.menu_y = y
+        }
+        .Blank => { s.menu = false; s.picked.clear(); s.notice = "" }
+        .BlankMenu { x, y } => { s.picked.clear(); s.menu = true; s.menu_x = x; s.menu_y = y }
+        .Name { value } => { s.name = move value; s.problem = "" }
+        .Query { value } => { s.query = move value; s.picked.clear(); files_filter(mut s); s.top = 0.0; s.reveal = true }
+        .Address { value } => s.address = move value
+        .Sort { by } => { s.sort = by; files_sort(mut s) }
+        .Arrow { x, y, grow } => {
+            if s.shown.is_empty() { return }
+            let step = x + y * file_cols(s).to_i64()
+            let last = s.shown.len().to_i64() - 1
+            let next = if s.picked.is_empty() { 0 } else { std.num.clamp(s.at.to_i64() + step, 0, last) }
+            s.at = next.to_u64()
+            let key = row_key(s.rows[s.shown[s.at]])
+            if grow { if !s.picked.contains(key) { s.picked.push(key) } } else { s.picked = [key] }
+            s.notice = ""
+            s.reveal = true
+        }
+        .Refocus | .Quit => {}
+    }
+}
+
+/// "Today", "Yesterday" or a date.
+priv fn day_label(ns: i64, now: i64) -> str {
+    if ns <= 0 { return "" }
+    let day: i64 = 86400000000000
+    if ns / day == now / day { return "Today" }
+    if ns / day + 1 == now / day { return "Yesterday" }
+    std.time.format_civil(std.time.utc(std.time.Timestamp { ns }), "%d %b %Y")
+}
+
+priv fn symbol_ink(k: Look, symbol: str) -> ui.Color {
+    match symbol {
+        "folder" | "home" | "briefcase" => k.accent
+        "image" => k.green
+        "video" => k.violet
+        "archive" => k.amber
+        "book" => k.accent
+        "code" => k.blue
+        _ => k.muted
+    }
+}
+
+priv fn place_symbol(name: str) -> str {
+    match name { "Work" => "briefcase", "Projects" => "code", "Documents" => "file-text", "Images" | "Pictures" => "images", "Videos" => "video", "Downloads" => "download", _ => "folder" }
+}
+
+priv fn draw_files(s: FileState, mut v: ui.View<FileMsg>) {
+    let k = look_of(s.palette)
+    let root = v.style(ui.Style { bg: .Some(k.bg) })
+    let pane = v.style(ui.Style { bg: .Some(k.surface), pad: ui.Insets.all(10.0) })
+    let edge = v.style(ui.Style { bg: .Some(k.border) })
+    v.stack("app", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("main", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+            draw_file_tools(s, k, mut v)
+            hairline(mut v, k, "line")
+            v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("places", ui.Box { w: .Fixed(179.0), h: .Fill, gap: 2.0, style: pane }) { mut v =>
+                    nav(mut v, k, "home", "home", "Home", !s.trash && s.dir == s.home, .Do { cmd: .Home })
+                    for place in ["Work", "Projects", "Documents", "Images", "Videos"] {
+                        let dir = std.path.join(s.home, place)
+                        nav(mut v, k, place, place_symbol(place), place, !s.trash && (s.dir == dir || s.dir.starts_with("$dir/")), .Go { path: dir.clone() })
+                    }
+                    nav(mut v, k, "root", "cpu", "Computer", !s.trash && s.dir == "/", .Go { path: "/" })
+                    v.space()
+                    nav(mut v, k, "trash", "trash", "Trash", s.trash, .Do { cmd: .Trash })
+                }
+                v.col("edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge }) { mut v => v.decorative() }
+                v.col("content", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    if s.shown.is_empty() {
+                        v.stack("none", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            if s.trash { empty_note(mut v, k, "trash", "Trash is empty", "Deleted files wait here until you empty it") }
+                            else if !s.query.is_empty() { empty_note(mut v, k, "search", "No matches", "Nothing here is called “${s.query}”") }
+                            else { empty_note(mut v, k, "folder-open", "This folder is empty", "Right-click to create something") }
+                        }
+                        v.on_input({ move e => blank_press(e.kind, e.x + e.rect.x, e.y + e.rect.y) })
+                    } else { draw_file_rows(s, k, mut v) }
+                }
+            }
+            hairline(mut v, k, "line2")
+            draw_file_status(s, k, mut v)
+        }
+        if s.menu { draw_file_menu(s, k, mut v) }
+        if !s.sheet.is_empty() { draw_file_sheet(s, k, mut v) }
+    }
+    file_keys(s, mut v)
+}
+
+priv fn blank_press(kind: ui.InputKind, x: f32, y: f32) -> ui.Reply<FileMsg> {
+    match kind {
+        .Down { button, .. } => if button is .Right { .Send(.BlankMenu { x, y }) } else { .Send(.Blank) }
+        _ => .Pass
+    }
+}
+
+priv fn file_keys(s: FileState, mut v: ui.View<FileMsg>) {
+    v.key(.Escape, ui.Mods {}, if s.menu { .Blank } else { .Do { cmd: .Cancel } })
+    if !s.sheet.is_empty() { v.key(.Enter, ui.Mods {}, .Do { cmd: .Confirm }); return }
+    if s.addressing || s.finding { ctrl_key(mut v, 102u32, false, .Do { cmd: .Find }); return }
+    let plain: [(ui.KeyIn, FileCmd); 5] = [(.Enter, .Open), (.Backspace, .Up), (.Delete, .Delete), (.F { n: 2u8 }, .Rename), (.F { n: 5u8 }, .Refresh)]
+    for (key, cmd) in plain { v.key(key, ui.Mods {}, .Do { cmd }) }
+    v.key(.Left, ui.Mods { opt: true }, .Do { cmd: .Back })
+    v.key(.Right, ui.Mods { opt: true }, .Do { cmd: .Forward })
+    v.key(.Up, ui.Mods { opt: true }, .Do { cmd: .Up })
+    let arrows: [(ui.KeyIn, i64, i64); 4] = [(.Left, -1, 0), (.Right, 1, 0), (.Up, 0, -1), (.Down, 0, 1)]
+    for (key, x, y) in arrows {
+        v.key(key, ui.Mods {}, .Arrow { x, y, grow: false })
+        v.key(key, ui.Mods { shift: true }, .Arrow { x, y, grow: true })
+    }
+    let chords: [(u32, FileCmd); 8] = [(99u32, .Copy), (120u32, .Cut), (118u32, .Paste), (97u32, .SelectAll), (102u32, .Find), (108u32, .Address), (104u32, .Hidden), (114u32, .Refresh)]
+    for (ch, cmd) in chords { ctrl_key(mut v, ch, false, .Do { cmd }) }
+    ctrl_key(mut v, 110u32, true, .Do { cmd: .NewFolder })
+}
+
+priv fn draw_file_tools(s: FileState, k: Look, mut v: ui.View<FileMsg>) {
+    let bar = bar_style(mut v, k)
+    let sep = ink_style(mut v, k.muted, 12.5, ui.FACE_REGULAR)
+    let here = ink_style(mut v, k.text, 13.5, ui.FACE_SEMIBOLD)
+    v.row("tools", ui.Box { w: .Fill, h: .Fixed(46.0), gap: 3.0, align: .Center, style: bar }) { mut v =>
+        tool(mut v, k, "back", "left", "Back  Alt+←", false, !s.back.is_empty(), .Do { cmd: .Back })
+        tool(mut v, k, "forward", "right", "Forward  Alt+→", false, !s.forward.is_empty(), .Do { cmd: .Forward })
+        tool(mut v, k, "up", "arrow-up", "Up one folder", false, s.trash || s.dir != "/", .Do { cmd: .Up })
+        v.spacer("gap", .Fixed(6.0), .Fixed(1.0))
+        if s.addressing {
+            let field = field_style(mut v, k, s.address)
+            v.field("address", "Folder path", s.address, ui.FieldSpec { style: field, h: .Fixed(32.0) }, { move value => .Address { value: move value } })
+            v.on_key(.Enter, ui.Mods {}, .Go { path: s.address.clone() })
+        } else if s.finding {
+            let field = field_style(mut v, k, s.query)
+            v.field("query", "Search this folder", s.query, ui.FieldSpec { style: field, h: .Fixed(32.0) }, { move value => .Query { value: move value } })
+        } else if s.trash {
+            v.text("where", "Trash", here)
+            v.space()
+        } else {
+            // Long paths keep their last three folders.
+            let under_home = s.dir == s.home || s.dir.starts_with("${s.home}/")
+            let base = if under_home { s.home.clone() } else { "/" }
+            crumb(mut v, k, "crumb-base", if under_home { "Home" } else { "Computer" }, s.dir == base, base)
+            let tail = if under_home { s.dir[s.home.len()..s.dir.len()].clone() } else { s.dir.clone() }
+            let rest: Vec<str> = []
+            for part in tail.split("/") { if !part.is_empty() { rest.push(part.clone()) } }
+            let path = if under_home { s.home.clone() } else { "" }
+            for i in 0..rest.len() {
+                path.push("/${rest[i]}")
+                if i + 3 < rest.len() { if i == 0 { v.text("more", "…", sep) }; continue }
+                v.text("sep-$i", "/", sep)
+                crumb(mut v, k, "crumb-$i", truncate_label(rest[i], 24), i + 1 == rest.len(), path)
+            }
+            v.space()
+        }
+        tool(mut v, k, "find", if s.finding { "close" } else { "search" }, if s.finding { "Close search  Esc" } else { "Search  Ctrl+F" }, s.finding, true, .Do { cmd: .Find }, .BelowLeft)
+        if s.trash {
+            if !s.picked.is_empty() { push(mut v, k, "restore", "undo", "Put back", .Plain, .Do { cmd: .Restore }) }
+            if !s.rows.is_empty() { push(mut v, k, "empty", "trash", "Empty Trash", .Danger, .Do { cmd: .EmptyTrash }) }
+        } else {
+            tool(mut v, k, "new", "folder-plus", "New folder  Ctrl+Shift+N", false, true, .Do { cmd: .NewFolder }, .BelowLeft)
+            tool(mut v, k, "hidden", if s.hidden { "eye" } else { "eye-off" }, if s.hidden { "Hide hidden files  Ctrl+H" } else { "Show hidden files  Ctrl+H" }, s.hidden, true, .Do { cmd: .Hidden }, .BelowLeft)
+            tool(mut v, k, "view", if s.grid { "list" } else { "grid" }, if s.grid { "Show as list" } else { "Show as icons" }, false, true, .Do { cmd: .View }, .BelowLeft)
+        }
+    }
+}
+
+priv fn crumb(mut v: ui.View<FileMsg>, k: Look, key: str, label: str, last: bool, path: str) {
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), pressed_bg: .Some(k.press), radius: 6.0, pad: ui.Insets.xy(7.0, 0.0), focus_for: id })
+    let ink = ink_style(mut v, if last { k.text } else { k.muted }, 13.0, if last { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(28.0), align: .Center, style: st }) { mut v =>
+        v.on_click(.Go { path: path.clone() })
+        v.text("label", label, ink)
+    }
+}
+
+/// Only rows near the visible part are drawn, so huge folders stay fast.
+priv fn draw_file_rows(s: FileState, k: Look, mut v: ui.View<FileMsg>) {
+    let cols = file_cols(s)
+    let high = file_row_h(s)
+    let rows = (s.shown.len() + cols - 1) / cols
+    let first = std.num.min((std.f32.max(0.0, s.top - 500.0) / high).to_u64(), rows - 1)
+    let last = std.num.min(((s.top + s.h + 500.0) / high).to_u64() + 1, rows)
+    let note = ink_style(mut v, k.muted, 11.5, ui.FACE_MEDIUM)
+    if !(s.grid && !s.trash) {
+        let head = v.style(ui.Style { pad: ui.Insets { left: 22.0, top: 8.0, right: 22.0, bottom: 0.0 } })
+        v.row("head", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, gap: 10.0, style: head }) { mut v =>
+            if s.trash {
+                v.text_box("name", "Name", .Fill, .Hug, note)
+                v.text_box("from", "Came from", .Fill, .Hug, note)
+            } else {
+                let labels: [str; 3] = ["Name", "Modified", "Size"]
+                let wide: [ui.Sizing; 3] = [.Fill, .Fixed(110.0), .Fixed(74.0)]
+                for i in 0..3 {
+                    v.row_at("sort", i, ui.Box { w: wide[i], h: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                        v.on_click(.Sort { by: i })
+                        v.text("label", labels[i], note)
+                        if s.sort == i { icon(mut v, "arrow", "down", 11.0, k.muted) }
+                    }
+                }
+            }
+        }
+    }
+    let body = v.style(ui.Style { pad: ui.Insets.xy(12.0, 8.0) })
+    v.scroll("files", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("rows", ui.Box { w: .Fill, min_h: std.f32.max(0.0, s.h - (if s.grid && !s.trash { 75.0 } else { 107.0 })), style: body }) { mut v =>
+            if first > 0 { v.col("above", ui.Box { w: .Fill, h: .Fixed(first.to_f32() * high) }) { mut v => v.decorative() } }
+            for r in first..last {
+                v.row_at("row", r, ui.Box { w: .Fill, h: .Fixed(high) }) { mut v =>
+                    for c in 0..cols {
+                        let at = r * cols + c
+                        if at < s.shown.len() {
+                            if s.grid && !s.trash { draw_file_tile(s, k, at, mut v) } else { draw_file_line(s, k, at, mut v) }
+                        } else { v.spacer("pad-$c", .Fill, .Fixed(1.0)) }
+                    }
+                }
+            }
+            if last < rows { v.col("below", ui.Box { w: .Fill, h: .Fixed((rows - last).to_f32() * high) }) { mut v => v.decorative() } }
+        }
+        v.on_input({ move e => blank_press(e.kind, e.x + e.rect.x, e.y + e.rect.y) })
+    }
+}
+
+priv fn row_press(move e: ui.InputEvent, at: u64) -> ui.Reply<FileMsg> {
+    let (x, y): (f32, f32) = (e.x + e.rect.x, e.y + e.rect.y)
+    let mods = e.mods
+    match move e.kind {
+        .Down { button, clicks } => if button is .Right { .Send(.Menu { at, x, y }) } else { .Send(.Press { at, clicks, add: mods.ctrl || mods.cmd, range: mods.shift }) }
+        _ => .Pass
+    }
+}
+
+priv fn row_style(mut v: ui.View<FileMsg>, k: Look, picked: bool, pad: ui.Insets, faded: bool) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(if picked { ui.Color.over_srgb(k.bg, k.accent, 0.22) } else { ui.Color.clear() })
+        hover_bg: .Some(if picked { ui.Color.over_srgb(k.bg, k.accent, 0.27) } else { ui.Color.over_srgb(k.bg, k.text, 0.055) })
+        radius: 8.0, pad, opacity: if faded { 0.45 } else { 1.0 }
+    })
+}
+
+priv fn is_cut(s: FileState, name: str) -> bool { s.cut && s.clip.contains(std.path.join(s.dir, name)) }
+
+priv fn draw_file_tile(s: FileState, k: Look, at: u64, mut v: ui.View<FileMsg>) {
+    let e = s.rows[s.shown[at]]
+    let picked = s.picked.contains(e.name)
+    let st = row_style(mut v, k, picked, ui.Insets { left: 6.0, top: 10.0, right: 6.0, bottom: 4.0 }, is_cut(s, e.name))
+    let name = ink_style(mut v, k.text, 12.0, ui.FACE_REGULAR)
+    let round = v.style(ui.Style { radius: 5.0 })
+    let symbol = file_symbol(e.name, e.folder)
+    let (one, two) = two_lines(e.name, 17)
+    v.col("item-$at", ui.Box { w: .Fill, h: .Fixed(118.0), gap: 1.0, align: .Center, style: st }) { mut v =>
+        v.describe_label(e.name)
+        v.col("art", ui.Box { w: .Fill, h: .Fixed(66.0), align: .Center, justify: .Center }) { mut v =>
+            if s.thumbs.lookup(e.name) is .Some(id) { v.image_styled("image", ui.Size { w: 88.0, h: 60.0 }, id, round) }
+            else { file_art(mut v, k, symbol) }
+        }
+        v.text("one", one, name)
+        if !two.is_empty() { v.text("two", two, name) }
+    }
+    v.on_input({ move ev => row_press(move ev, at) })
+}
+
+/// A solid folder, or a page with its kind's symbol on it.
+priv fn file_art(mut v: ui.View<FileMsg>, k: Look, symbol: str) {
+    let ink = symbol_ink(k, symbol)
+    v.stack("icon", ui.Box { w: .Fixed(64.0), h: .Fixed(60.0) }) { mut v =>
+        if symbol == "folder" {
+            let back = ui.Color.over_srgb(ink, ui.Color.from_rgb(0u32, 1.0), 0.28)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(2.0, 7.0, 28.0, 20.0), fill: back, radius: 5.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(2.0, 12.0, 60.0, 30.0), fill: back, radius: 5.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(2.0, 18.0, 60.0, 37.0), fill: ink, radius: 6.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(8.0, 18.0, 48.0, 1.0), fill: ui.Color.over_srgb(ink, ui.Color.from_rgb(0xffffffu32, 1.0), 0.3), radius: 0.0 })
+            v.decorative()
+            return
+        }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(9.0, 2.0, 46.0, 56.0), fill: ui.Color.over_srgb(k.raised, ink, 0.1), radius: 6.0, border_w: 1.0, border_color: ui.Color.over_srgb(k.raised, ink, 0.35) })
+        let middle = v.style(ui.Style { pad: ui.Insets { left: 20.0, top: 18.0 } })
+        v.col("middle", ui.Box { w: .Fill, h: .Fill, style: middle }) { mut v => icon(mut v, "symbol", symbol, 24.0, ink) }
+    }
+}
+
+/// Splits a long name over two lines and keeps its ending.
+priv fn two_lines(name: str, fit: u64) -> (str, str) {
+    if name.len() <= fit { return (name.clone(), "") }
+    let cut = name.floor_char_boundary(fit)
+    for i in (fit / 2)..cut { if name.byte(i) == 32u8 || name.byte(i) == 45u8 || name.byte(i) == 95u8 { cut = i + 1 } }
+    let rest = name[cut..name.len()]
+    if rest.len() <= fit { return (name[0..cut].clone(), rest.clone()) }
+    (name[0..cut].clone(), "…${rest[rest.floor_char_boundary(rest.len() - fit + 2)..rest.len()]}")
+}
+
+priv fn draw_file_line(s: FileState, k: Look, at: u64, mut v: ui.View<FileMsg>) {
+    let e = s.rows[s.shown[at]]
+    let picked = s.picked.contains(row_key(e))
+    let st = row_style(mut v, k, picked, ui.Insets.xy(10.0, 0.0), is_cut(s, e.name))
+    let name = ink_style(mut v, k.text, 13.0, ui.FACE_REGULAR)
+    let note = ink_style(mut v, k.muted, 12.0, ui.FACE_REGULAR)
+    let symbol = file_symbol(e.name, e.folder)
+    v.row("item-$at", ui.Box { w: .Fill, h: .Fixed(33.0), gap: 10.0, align: .Center, style: st }) { mut v =>
+        v.describe_label(e.name)
+        icon(mut v, "icon", symbol, 17.0, symbol_ink(k, symbol))
+        let room = ((s.w - (if s.trash { 640.0 } else { 480.0 })) / 7.0).to_u64()
+        v.text_box("name", truncate_label(e.name, std.num.max(room, 16)), .Fill, .Hug, name)
+        if s.trash { v.text_box("from", truncate_label(e.from.replace(s.home, "Home"), 44), .Fill, .Hug, note) }
+        else {
+            v.text_box("changed", day_label(e.changed, s.today), .Fixed(110.0), .Hug, note)
+            v.text_box("size", if e.folder { "—" } else { size_label(e.bytes) }, .Fixed(74.0), .Hug, note)
+        }
+    }
+    v.on_input({ move ev => row_press(move ev, at) })
+}
+
+priv fn draw_file_status(s: FileState, k: Look, mut v: ui.View<FileMsg>) {
+    let bar = bar_style(mut v, k)
+    let note = ink_style(mut v, k.muted, 12.0, ui.FACE_REGULAR)
+    let loud = ink_style(mut v, k.text, 12.0, ui.FACE_MEDIUM)
+    v.row("status", ui.Box { w: .Fill, h: .Fixed(27.0), align: .Center, gap: 12.0, style: bar }) { mut v =>
+        let n = s.shown.len()
+        v.text("count", "$n ${if n == 1 { "item" } else { "items" }}", note)
+        if !s.picked.is_empty() {
+            let bytes: u64 = 0
+            let folders = s.trash
+            for e in s.rows { if s.picked.contains(row_key(e)) { bytes += e.bytes; if e.folder { folders = true } } }
+            v.text("picked", "${s.picked.len()} selected${if folders { "" } else { ", ${size_label(bytes)}" }}", loud)
+        }
+        v.space()
+        if !s.notice.is_empty() { v.text("notice", truncate_label(s.notice, 70), loud) }
+        else if !s.clip.is_empty() && !s.trash { v.text("clip", "Ctrl+V to paste ${s.clip.len()} ${if s.clip.len() == 1 { "item" } else { "items" }}", note) }
+    }
+}
+
+priv fn draw_file_menu(s: FileState, k: Look, mut v: ui.View<FileMsg>) {
+    let zip = s.picked.len() == 1 && std.text.ascii_lower_str(s.picked[0]).ends_with(".zip")
+    let rows: Vec<(str, str, str, FileCmd)> = []
+    if s.trash {
+        if s.picked.is_empty() { rows.push(("trash", "Empty Trash", "", .EmptyTrash)) }
+        else { rows.push(("undo", "Put back", "", .Restore)); rows.push(("trash", "Delete for good", "Del", .Purge)) }
+    } else if s.picked.is_empty() {
+        rows.push(("folder-plus", "New folder", "Ctrl+Shift+N", .NewFolder))
+        rows.push(("new", "New text file", "", .NewFile))
+        if !s.clip.is_empty() { rows.push(("paste", "Paste", "Ctrl+V", .Paste)) }
+        rows.push(("check", "Select all", "Ctrl+A", .SelectAll))
+        rows.push(("terminal", "Open terminal here", "", .Terminal))
+    } else {
+        rows.push(("folder-open", "Open", "Enter", .Open))
+        rows.push(("copy", "Copy", "Ctrl+C", .Copy))
+        rows.push(("cut", "Cut", "Ctrl+X", .Cut))
+        if s.picked.len() == 1 {
+            rows.push(("pen", "Rename", "F2", .Rename))
+            rows.push(("archive", if zip { "Extract here" } else { "Compress to ZIP" }, "", if zip { .Extract } else { .Archive }))
+            rows.push(("info", "Details", "", .Info))
+        }
+        rows.push(("trash", "Move to Trash", "Del", .Delete))
+    }
+    let (w, h): (f32, f32) = (232.0, rows.len().to_f32() * 33.0 + 12.0)
+    let x = std.f32.max(6.0, std.f32.min(s.menu_x, v.width() - w - 8.0))
+    let y = std.f32.max(6.0, std.f32.min(s.menu_y, v.height() - h - 8.0))
+    let shade = v.style(ui.Style { overlay: true, blocks_input: true, pad: ui.Insets { left: x, top: y } })
+    let card = v.style(ui.Style {
+        bg: .Some(k.raised), border: .Some(k.border), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(6.0)
+        shadow_blur: 24.0, shadow_dy: 8.0, shadow_alpha: 0.4, overlay: true, blocks_input: true
+    })
+    v.col("menu", ui.Box { w: .Fixed(v.width()), h: .Fixed(v.height()), style: shade }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(w), h: .Fixed(h), style: card }) { mut v =>
+            for (symbol, label, keys, cmd) in rows {
+                let st = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.over_srgb(k.raised, k.accent, 0.3)), radius: 6.0, pad: ui.Insets.xy(9.0, 0.0) })
+                let face = ink_style(mut v, k.text, 13.0, ui.FACE_REGULAR)
+                let note = ink_style(mut v, k.muted, 11.0, ui.FACE_REGULAR)
+                v.row(label, ui.Box { w: .Fill, h: .Fixed(33.0), gap: 10.0, align: .Center, style: st }) { mut v =>
+                    v.on_click(.Do { cmd })
+                    icon(mut v, "icon", symbol, 15.0, k.muted)
+                    v.text("label", label, face)
+                    v.space()
+                    if !keys.is_empty() { v.text("keys", keys, note) }
+                }
+            }
+        }
+    }
+    v.on_input({ move e => match e.kind { .Down { .. } => .Send(.Blank), _ => .Pass } })
+}
+
+priv fn draw_file_sheet(s: FileState, k: Look, mut v: ui.View<FileMsg>) {
+    let pad = v.style(ui.Style { pad: ui.Insets.all(20.0) })
+    let title = ink_style(mut v, k.text, 16.0, ui.FACE_SEMIBOLD)
+    let note = ink_style(mut v, k.muted, 13.0, ui.FACE_REGULAR)
+    let warn = ink_style(mut v, k.amber, 12.5, ui.FACE_REGULAR)
+    let value = ink_style(mut v, k.text, 13.0, ui.FACE_REGULAR)
+    let removing = s.sheet == "purge" || s.sheet == "empty"
+    let heading = match s.sheet { "new" => "New folder", "file" => "New text file", "rename" => "Rename", "purge" => "Delete for good?", "empty" => "Empty the Trash?", _ => "Details" }
+    open_sheet(mut v, k, 400.0, 0.0) { mut v =>
+        v.col("body", ui.Box { w: .Fill, h: .Hug, gap: 12.0, style: pad }) { mut v =>
+            v.text("title", heading, title)
+            if removing {
+                let n = if s.sheet == "empty" { s.rows.len() } else { s.picked.len() }
+                v.text("note", "$n ${if n == 1 { "item" } else { "items" }} will be gone. This can't be undone.", note)
+            } else if s.sheet == "info" {
+                for e in s.rows {
+                    if e.name == s.picked[0] {
+                        let facts: [(str, str); 4] = [("Name", truncate_label(e.name, 38)), ("Kind", if e.folder { "Folder" } else { kind_label(e.name) }), ("Size", if e.folder { "—" } else { size_label(e.bytes) }), ("Changed", day_label(e.changed, s.today))]
+                        for (label, fact) in facts {
+                            v.row(label, ui.Box { w: .Fill, h: .Fixed(22.0), align: .Center }) { mut v =>
+                                v.text_box("label", label, .Fixed(84.0), .Hug, note)
+                                v.text("fact", fact, value)
+                            }
+                        }
+                        v.text("where", truncate_label("In ${s.dir.replace(s.home, "Home")}", 52), note)
+                    }
+                }
+            } else {
+                let field = field_style(mut v, k, s.name)
+                v.field("name", "Name", s.name, ui.FieldSpec { style: field, h: .Fixed(34.0) }, { move next => .Name { value: move next } })
+                v.on_key(.Enter, ui.Mods {}, .Do { cmd: .Confirm })
+                if !s.problem.is_empty() { v.text("problem", s.problem, warn) }
+            }
+            v.row("buttons", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+                v.space()
+                if s.sheet != "info" { push(mut v, k, "cancel", "", "Cancel", .Plain, .Do { cmd: .Cancel }) }
+                push(mut v, k, "ok", "", match s.sheet { "rename" => "Rename", "purge" => "Delete", "empty" => "Empty Trash", "info" => "Done", _ => "Create" }, if removing { .Danger } else { .Primary }, .Do { cmd: .Confirm })
+            }
+        }
+    }
+}
+
+priv fn kind_label(name: str) -> str {
+    match file_symbol(name, false) { "image" => "Picture", "video" => "Video", "archive" => "Archive", "book" => "PDF document", "code" => "Code", "file-text" => "Text document", _ => "File" }
+}
+
+/// Loads one visible picture's thumbnail; false when none are left to load.
+priv fn load_file_thumb(mut s: FileState, mut win: ui.Window) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    if s.trash || !s.grid || s.shown.is_empty() { return false }
+    let cols = file_cols(s)
+    let first = (std.f32.max(0.0, s.top - 200.0) / 122.0).to_u64() * cols
+    let last = std.num.min(first + ((s.h / 122.0).to_u64() + 4) * cols, s.shown.len())
+    for i in first..last {
+        let e = s.rows[s.shown[i]]
+        if e.folder || !is_image_name(e.name) || s.tried.contains(e.name) { continue }
+        let name = e.name.clone()
+        s.tried.push(name.clone())
+        if e.bytes < 60000000 && read_thumbnail(std.path.join(s.dir, name), 360u32) is .Some(p) {
+            let t = cover(p, 176u32, 120u32)
+            let id = win.upload_image(t.pixels.view_of(), 176, 120)
+            if !id.is_none() { s.thumbs.insert(name, id) }
+        }
+        return true
+    }
+    false
+}
+
+priv fn run_files(initial: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, ui.WindowHost } {
+    let palette = read_native_palette()
+    let home = std.sys.Env.var("HOME") ?? "/"
+    let state = FileState { palette: palette.clone(), home: home.clone(), dir: home.clone() }
+    let view_file = std.path.join(home, ".config/hemos/files-view")
+    state.grid = read_txt(view_file).trim() != "list"
+    let start = if initial.is_empty() { home.clone() } else { initial.clone() }
+    if is_folder(start) { let _ = files_list(mut state, start) }
+    else {
+        let _ = files_list(mut state, std.path.parent(start) ?? "/")
+        pick_name(mut state, std.path.file_name(start) ?? "")
+    }
+    let win = ui.Window.open(940.0, 620.0, "hemOS Files", if look_of(palette).light { .Light } else { .Dark }, .Standard)
+    if !win.is_open() { return 2u8 }
+    defer win.close()
+    let scene = ui.Scene.open<FileMsg>(4096, 940.0, 620.0)
+    let text = ui.OutlineText {}
+    let events = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let list = ui.key("app").child("main").child("middle").child("content").child("files")
+    let more = true
+    let grid = state.grid
+    let pictured = state.dir.clone()
+    let moving = false
+    while !scene.quit {
+        let view = scene.vp()
+        if view.w != state.w || view.h != state.h { state.w = view.w; state.h = view.h; scene.invalidate() }
+        state.today = std.sys.Clock.wall().ns
+        let frame = scene.step_host_with(state, mut win, draw_files)
+        show_frame(mut win, mut scene, frame, mut moving)
+        let alive = win.poll_inputs_with(if more { 1 } else { 1000 }, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_files,
+            { mut s, move msg, move cmds =>
+                let c = move cmds
+                if msg is .Quit { c.quit() }
+                else if msg is .Refocus { c.focus(s.focus) }
+                else { let _ = try s.queue.insert(0, move msg) }
+                c
+            })
+        if !alive { break }
+        let changed = !state.queue.is_empty()
+        while (try state.queue.pop()).ok() is .Some(next) { files_on(mut state, move next) }
+        if changed {
+            if state.dir != pictured {
+                for name in state.thumbs.keys_view() { if state.thumbs.lookup(name) is .Some(id) { win.release_image(id) } }
+                state.thumbs = Map.new()
+                pictured = state.dir.clone()
+            }
+            if state.grid != grid {
+                grid = state.grid
+                let bytes = std.bytes.of_str(if grid { "icons\n" } else { "list\n" })
+                let _ = try std.sys.Fs.make_dir_all(std.path.parent(view_file) ?? "/")
+                let _ = try std.sys.Fs.write_atomic(view_file, bytes.view_of())
+            }
+            if !state.focus.is_none() { scene.later.push(ui.engine.Later<FileMsg> { due_ns: 0, msg: .Refocus }) }
+            scene.invalidate()
+        }
+        let top = scene.eph.scroll_at(list, std.sys.Clock.now()).x
+        if state.reveal {
+            state.reveal = false
+            let high = file_row_h(state)
+            let y = (state.at / file_cols(state)).to_f32() * high
+            let room = state.h - 46.0 - 28.0 - (if state.grid { 16.0 } else { 48.0 })
+            let want = if changed && state.top == 0.0 && state.at == 0 { 0.0 } else if y < top { y } else if y + high > top + room { y + high - room } else { top }
+            if want != top { let _ = scene.set_host_scroll(list, want, .Settled, std.sys.Clock.now()); top = want }
+            scene.invalidate()
+        }
+        if (top - state.top).abs() > 120.0 { state.top = top; scene.invalidate() }
+        more = load_file_thumb(mut state, mut win)
+        if more { scene.invalidate() }
+    }
+    0u8
+}
+
+test "Numbers in names sort by value" {
+    assert(natural_key("note 2.txt") < natural_key("note 10.txt"))
+    assert(natural_key("Éa 1") == natural_key("Éa 01"))
+}
+
+test "Long names break over two lines and keep their ending" {
+    assert(two_lines("notes.txt", 17) == ("notes.txt", ""))
+    let (one, two) = two_lines("hemOS-wallpaper-final-version-2027.jpg", 17)
+    assert(one == "hemOS-wallpaper-")
+    assert(two.ends_with("2027.jpg") && two.starts_with("…"))
+}
+
+test "Files keeps hidden entries out of the default listing" {
+    assert(visible_file("Projects", false))
+    assert(!visible_file(".git", false))
+    assert(visible_file(".git", true))
+    assert(!visible_file(".", true))
+    assert(!visible_file("..", true))
+}
+
+test "Files only accepts a single component for new names" {
+    assert(valid_file_name("Release notes.md"))
+    assert(valid_file_name(".gitignore"))
+    assert(!valid_file_name("../outside"))
+    assert(!valid_file_name("/outside"))
+    assert(!valid_file_name(".."))
+    assert(!valid_file_name(""))
+    assert(!valid_file_name("bad\0name"))
+}

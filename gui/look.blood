@@ -352,13 +352,14 @@ priv fn bar_style<Msg>(mut v: ui.View<Msg>, k: Look) -> ui.StyleId {
     v.style(ui.Style { bg: .Some(k.surface), pad: ui.Insets.xy(10.0, 0.0) })
 }
 
-priv fn field_style<Msg>(mut v: ui.View<Msg>, k: Look) -> ui.StyleId {
+/// A text box; its hint is dimmer than what is typed.
+priv fn field_style<Msg>(mut v: ui.View<Msg>, k: Look, value: str) -> ui.StyleId {
     v.style(ui.Style {
         bg: .Some(k.bg)
         border: .Some(k.border)
         border_w: 1.0
         radius: 7.0
-        color: .Some(k.text)
+        color: .Some(if value.is_empty() { k.muted } else { k.text })
         caret_ink: .Some(k.accent)
         font: ui.Font { size_pt: 13.0 }
         pad: ui.Insets.xy(10.0, 7.0)
@@ -417,4 +418,94 @@ priv fn slider<Msg>(mut v: ui.View<Msg>, k: Look, key: str, label: str, shown: s
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - r, 12.0 - r, r * 2.0, r * 2.0), fill: ui.Color.from_rgb(0xffffffu32, 1.0), radius: r, border_w: 1.0, border_color: ui.Color.over_srgb(k.surface, k.text, 0.3) })
         }
     }
+}
+
+/// The window background every settings-style window uses.
+priv fn page_style<Msg>(mut v: ui.View<Msg>, k: Look, pad: f32) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(k.bg), pad: ui.Insets.all(pad) })
+}
+
+priv fn card_style<Msg>(mut v: ui.View<Msg>, k: Look) -> ui.StyleId {
+    v.style(ui.Style { bg: .Some(k.surface), border: .Some(k.border), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(16.0) })
+}
+
+/// A sidebar of sections: `(key, symbol, label)` per row, with `active` marked.
+@inline
+priv fn side_nav<Msg>(mut v: ui.View<Msg>, k: Look, w: f32, title: str, rows: [(str, str, str)], active: u64, pick: |u64| -> Msg) {
+    let pane = v.style(ui.Style { bg: .Some(k.surface), pad: ui.Insets { left: 10.0, top: 16.0, right: 10.0, bottom: 10.0 } })
+    let head = ink_style(mut v, k.text, 15.0, ui.FACE_SEMIBOLD)
+    let inset = v.style(ui.Style { pad: ui.Insets { left: 10.0, bottom: 10.0 } })
+    let edge = v.style(ui.Style { bg: .Some(k.border) })
+    v.col("side", ui.Box { w: .Fixed(w), h: .Fill, gap: 3.0, style: pane }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, style: inset }) { mut v => v.text("title", title, head) }
+        for i in 0..rows.len() { nav(mut v, k, rows[i].0, rows[i].1, rows[i].2, i == active, pick(i)) }
+    }
+    v.col("side-edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge }) { mut v => v.decorative() }
+}
+
+/// A setting with an on/off switch.
+priv fn switch_row<Msg>(mut v: ui.View<Msg>, k: Look, key: str, title: str, detail: str, on: bool, move msg: Msg) {
+    let card = v.style(ui.Style { bg: .Some(k.surface), hover_bg: .Some(k.hover), border: .Some(k.border), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(16.0, 0.0) })
+    let name = ink_style(mut v, k.text, 13.5, ui.FACE_MEDIUM)
+    let note = ink_style(mut v, k.muted, 12.0, ui.FACE_REGULAR)
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(if detail.is_empty() { 48.0 } else { 60.0 }), align: .Center, style: card }) { mut v =>
+        v.on_click(move msg)
+        v.describe_switch(on)
+        v.describe_label(title)
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("title", title, name)
+            if !detail.is_empty() { v.text("detail", detail, note) }
+        }
+        v.col("switch", ui.Box { w: .Fixed(38.0), h: .Fixed(22.0) }) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 38.0, 22.0), fill: if on { k.accent } else { ui.Color.over_srgb(k.surface, k.text, 0.2) }, radius: 11.0 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(if on { 19.0 } else { 3.0 }, 3.0, 16.0, 16.0), fill: if on { k.on_accent } else { ui.Color.from_rgb(0xffffffu32, 1.0) }, radius: 8.0 })
+        }
+    }
+}
+
+/// A large tinted symbol in a rounded square.
+priv fn badge<Msg>(mut v: ui.View<Msg>, key: str, symbol: str, size: f32, back: ui.Color, tint: ui.Color) {
+    let inner = size * 0.5
+    let st = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(back, tint, 0.18)), radius: size * 0.26, pad: ui.Insets.all((size - inner) * 0.5) })
+    v.stack(key, ui.Box { w: .Fixed(size), h: .Fixed(size), style: st }) { mut v => icon(mut v, "icon", symbol, inner, tint) }
+}
+
+/// The line-icon name for an app, or "" when it has none.
+priv fn app_symbol(name: str) -> str {
+    match std.text.ascii_lower_str(name) {
+        "terminal" => "terminal", "files" => "folder", "text editor" => "file-text", "images" => "image", "pdf viewer" => "book"
+        "calculator" => "grid", "calendar" => "calendar", "wallpapers" => "wallpaper", "setup" => "settings", "hemos ai hub" => "spark"
+        "next theme" => "filters", "system monitor" | "htop" => "cpu", "neovim" | "nano" => "code", "browser" => "branch"
+        "quick settings" => "adjust", "desktop shortcuts" | "menu bar pins" => "pin", "mpv media player" => "video"
+        "bluetooth manager" | "bluetooth adapters" => "bluetooth", _ => ""
+    }
+}
+
+/// An app's picture, its line icon, or its first letter.
+priv fn app_icon<Msg>(mut v: ui.View<Msg>, k: Look, icons: Map<str, ui.ImageId>, name: str, size: f32) {
+    if icons.lookup(std.text.ascii_lower_str(name)) is .Some(id) { v.image("icon", ui.Size { w: size, h: size }, id); return }
+    let tints: [ui.Color; 5] = [k.accent, k.blue, k.green, k.amber, k.violet]
+    let tint = tints[hash_name(name) % 5]
+    let symbol = app_symbol(name)
+    if !symbol.is_empty() { badge(mut v, "icon", symbol, size, k.bg, tint); return }
+    let st = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(k.bg, tint, 0.18)), radius: size * 0.26 })
+    let face = ink_style(mut v, tint, size * 0.44, ui.FACE_SEMIBOLD)
+    v.col("icon", ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: st }) { mut v => v.text("letter", first_letter(name), face) }
+}
+
+priv fn first_letter(name: str) -> str {
+    let t = name.trim()
+    if t.is_empty() { return "?" }
+    let end: u64 = 1
+    while end < t.len() && !t.is_char_boundary(end) { end += 1 }
+    let first = t[0..end].clone()
+    std.text.ascii_upper_str(first)
+}
+
+/// Shows a frame and keeps the display's refresh ticks coming while anything still moves.
+/// Without the ticks, smooth scrolling stops after its first step.
+priv fn show_frame<Msg>(mut win: ui.Window, mut scene: ui.Scene<Msg>, frame: ui.engine.FrameKind, mut moving: bool) needs { ui.WindowHost } {
+    let active = scene.wants_frame_now()
+    if !(frame is ui.engine.FrameKind.Idle) || win.has_pending_submit() || active != moving { let _ = win.present(mut scene, frame, active) }
+    moving = active
 }

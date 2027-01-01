@@ -357,7 +357,7 @@ priv fn draw_side(s: PicState, k: Look, mut v: ui.View<PicMsg>) {
                                 v.col("ink-$i", ui.Box { w: .Fill, h: .Fixed(30.0), style: dot }) { mut v => v.on_click(.Ink { at: i }); v.describe_label("Color ${i + 1}") }
                             }
                         }
-                        slider(mut v, k, "width", "Thickness", "", s.width, 0.001, 0.03, w, { value, start => PicMsg.Width { value } })
+                        slider(mut v, k, "width", "Thickness", "", s.width, 0.001, 0.03, w, { value, _start => PicMsg.Width { value } })
                     }
                 }
             }
@@ -835,6 +835,7 @@ priv fn run_pictures(path: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.P
     let events = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
     refresh_picture(mut state, mut win, false)
     let more = true
+    let moving = false
     while !scene.quit {
         let size = scene.vp()
         if size.w != state.view_w || size.h != state.view_h {
@@ -845,7 +846,7 @@ priv fn run_pictures(path: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.P
             scene.invalidate()
         }
         let frame = scene.step_host_with(state, mut win, draw_picture_app)
-        if !(frame is ui.engine.FrameKind.Idle) || win.has_pending_submit() { let _ = win.present(mut scene, frame, false) }
+        show_frame(mut win, mut scene, frame, mut moving)
         let alive = win.poll_inputs_with(if more { 1 } else { 1000 }, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_picture_app,
             { mut s, move msg, move cmds =>
                 let c = move cmds

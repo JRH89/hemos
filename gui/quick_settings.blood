@@ -10,14 +10,14 @@ priv enum QuickMsg {
     WifiOn
     WifiOff
     Networks
-    Quieter
-    Louder
+    Volume { to: f32 }
     Mute
     Resolution { mode: str }
-    Brightness { up: bool }
+    Brightness { to: f32 }
     PowerProfile { name: str }
     ToggleMetrics
     PowerAction { name: str }
+    Ask { name: str }
     Refresh
     Quit
 }
@@ -29,9 +29,13 @@ priv struct QuickState {
     detail: str = ""
     modes: Vec<str> = []
     available: bool = false
+    on: bool = false
+    level: f32 = 0.0
+    light: f32 = -1.0
+    profile: str = ""
+    ask: str = ""
     metrics: bool = false
     profiles: Vec<str> = []
-    brightness: str = ""
 }
 
 priv fn battery_file() -> str needs { std.sys.Fs } {
@@ -49,7 +53,9 @@ priv fn quick_refresh(mut s: QuickState) needs { std.sys.Env, std.sys.Fs, std.sy
     s.available = false
     s.modes.clear()
     s.profiles.clear()
-    s.brightness = ""
+    s.light = -1.0
+    s.on = false
+    s.ask = ""
     match s.tab {
         .Wifi => {
             let devices = run_sh_out("LC_ALL=C nmcli -t -f TYPE,STATE,CONNECTION device status")
@@ -61,21 +67,25 @@ priv fn quick_refresh(mut s: QuickState) needs { std.sys.Env, std.sys.Fs, std.sy
                 }
                 if line.starts_with("ethernet:connected:") && s.detail.is_empty() { s.detail = "Wired network connected" }
             }
+            s.on = radio == "enabled"
             s.status = if devices.is_empty() { "NetworkManager unavailable" }
                 else if !s.available { "No Wi-Fi adapter detected" }
+                else if !s.detail.is_empty() && radio == "enabled" { "Connected" }
                 else if radio == "enabled" { "Wi-Fi is on" } else { "Wi-Fi is off" }
         }
         .Battery => {
             let profiles = run_sh_out("powerprofilesctl list")
             for line in profiles.lines() {
                 for name in ["power-saver", "balanced", "performance"] {
-                    if line.contains("$name:") { s.profiles.push(name.clone()) }
+                    if line.contains("$name:") { s.profiles.push(name.clone()); if line.trim().starts_with("*") { s.profile = name.clone() } }
                 }
             }
             let path = battery_file()
             if path.is_empty() { s.status = "No battery detected" }
             else {
                 let capacity = read_txt("$path/capacity").trim()
+                s.level = (std.num.parse_u64(capacity) ?? 0).to_f32()
+                s.available = true
                 s.status = if capacity.is_empty() { "Battery" } else { "$capacity%" }
                 s.detail = read_txt("$path/status").trim()
             }
@@ -83,11 +93,12 @@ priv fn quick_refresh(mut s: QuickState) needs { std.sys.Env, std.sys.Fs, std.sy
         .Sound => {
             let volume = run_sh_out("wpctl get-volume @DEFAULT_AUDIO_SINK@")
             s.available = !volume.is_empty()
-            s.status = if !s.available { "No audio output detected" } else if volume.contains("[MUTED]") { "Output muted" } else { "Output volume" }
+            s.status = if !s.available { "No audio output detected" } else if volume.contains("[MUTED]") { "Muted" } else { "Volume" }
+            s.on = s.available && !volume.contains("[MUTED]")
             let fields = volume.split(" ")
             if fields.len() > 1 {
                 let percent = ((std.num.parse_f64(fields[1]) ?? 0.0) * 100.0 + 0.5).to_u64()
-                s.detail = "$percent%"
+                s.level = percent.to_f32()
             }
         }
         .Display => {
@@ -96,7 +107,7 @@ priv fn quick_refresh(mut s: QuickState) needs { std.sys.Env, std.sys.Fs, std.sy
                 let path = std.path.join("/sys/class/backlight", devices[0].name)
                 let value = std.num.parse_u64(read_txt("$path/brightness").trim()) ?? 0
                 let max = std.num.parse_u64(read_txt("$path/max_brightness").trim()) ?? 0
-                if max > 0 { s.brightness = "${value * 100 / max}%" }
+                if max > 0 { s.light = (value * 100 / max).to_f32() }
             }
             let path = std.sys.Env.var("HEMOS_DISPLAY_STATE") ?? ""
             let lines = if path.is_empty() { [] } else { read_txt(path).lines() }
@@ -118,76 +129,109 @@ priv fn quick_refresh(mut s: QuickState) needs { std.sys.Env, std.sys.Fs, std.sy
 }
 
 priv fn draw_quick(s: QuickState, mut v: ui.View<QuickMsg>) {
-    let surface = desk_surface(mut v, s.palette)
-    let button = desk_button(mut v, s.palette)
-    let text = v.style(ui.Style { color: .Some(theme_color(s.palette.text)), font: ui.Font { size_pt: 18.0 } })
-    let muted = v.style(ui.Style { color: .Some(theme_color(s.palette.muted)), font: ui.Font { size_pt: 14.0 } })
-    v.col("settings", ui.Box { w: .Fill, h: .Fill, gap: 14.0, style: surface }) { mut v =>
-        v.row("tabs", ui.Box { gap: 8.0 }) { mut v =>
-            v.button_styled("wifi", "Wi-Fi", button, .Tab { tab: .Wifi })
-            v.button_styled("battery", "Battery", button, .Tab { tab: .Battery })
-            v.button_styled("sound", "Sound", button, .Tab { tab: .Sound })
-            v.button_styled("display", "Display", button, .Tab { tab: .Display })
-            v.button_styled("bar", "Bar", button, .Tab { tab: .Bar })
-            v.button_styled("power", "Power", button, .Tab { tab: .Power })
-        }
-        v.text("status", s.status, text)
-        if !s.detail.is_empty() { v.text("detail", s.detail, muted) }
-        if s.tab == .Wifi && s.available {
-            v.row("wifi-controls", ui.Box { gap: 8.0 }) { mut v =>
-                v.button_styled("on", "Turn on", button, .WifiOn)
-                v.button_styled("off", "Turn off", button, .WifiOff)
-                v.button_styled("networks", "Manage networks", button, .Networks)
+    let k = look_of(s.palette)
+    let root = page_style(mut v, k, 0.0)
+    let body = v.style(ui.Style { pad: ui.Insets { left: 26.0, top: 22.0, right: 26.0, bottom: 20.0 } })
+    let title = ink_style(mut v, k.text, 19.0, ui.FACE_SEMIBOLD)
+    let note = ink_style(mut v, k.muted, 13.0, ui.FACE_REGULAR)
+    let tabs: [QuickTab; 6] = [.Wifi, .Battery, .Sound, .Display, .Bar, .Power]
+    let rows: [(str, str, str); 6] = [("wifi", "wifi", "Wi-Fi"), ("battery", "battery", "Battery"), ("sound", "sound", "Sound"), ("display", "display", "Display"), ("bar", "bar", "Menu bar"), ("power", "power", "Power")]
+    let active: u64 = 0
+    for i in 0..6 { if tabs[i] == s.tab { active = i } }
+    let wide = v.width() - 171.0 - 52.0
+    v.row("settings", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        side_nav(mut v, k, 170.0, "Settings", rows, active, { i => .Tab { tab: tabs[i] } })
+        v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 14.0, style: body }) { mut v =>
+            v.row("head", ui.Box { w: .Fill, h: .Fixed(44.0), align: .Center }) { mut v =>
+                v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                    v.text("title", rows[active].2, title)
+                    let line = if s.detail.is_empty() { s.status.clone() } else if s.tab == .Battery || s.tab == .Wifi { "${s.status} · ${s.detail}" } else { s.detail.clone() }
+                    if s.tab != .Power && s.tab != .Bar || !s.detail.is_empty() { v.text("status", line, note) }
+                }
+                if s.tab != .Power && s.tab != .Bar { tool(mut v, k, "refresh", "refresh", "Check again", false, true, .Refresh, .BelowLeft) }
             }
-        }
-        if s.tab == .Sound { v.button_styled("bluetooth", "Bluetooth devices", button, .Bluetooth) }
-        if s.tab == .Sound && s.available {
-            v.row("sound-controls", ui.Box { gap: 8.0 }) { mut v =>
-                v.button_styled("lower", "− 5%", button, .Quieter)
-                v.button_styled("raise", "+ 5%", button, .Louder)
-                v.button_styled("mute", "Toggle mute", button, .Mute)
-            }
-        }
-        if s.tab == .Battery && !s.profiles.is_empty() {
-            v.row("profiles", ui.Box { gap: 8.0 }) { mut v =>
-                for name in s.profiles { v.button_styled(name, name, button, .PowerProfile { name: name.clone() }) }
-            }
-        }
-        if s.tab == .Display && !s.brightness.is_empty() {
-            v.row("brightness", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                v.text("level", "Brightness ${s.brightness}", muted)
-                v.button_styled("down", "− 10%", button, .Brightness { up: false })
-                v.button_styled("up", "+ 10%", button, .Brightness { up: true })
-            }
-        }
-        if s.tab == .Bar {
-            v.button_styled("metrics", if s.metrics { "Hide CPU and memory" } else { "Show CPU and memory" }, button, .ToggleMetrics)
-        }
-        if s.tab == .Power {
-            v.row("power-actions", ui.Box { gap: 8.0 }) { mut v =>
-                v.button_styled("shutdown", "Shut down", button, .PowerAction { name: "poweroff" })
-                v.button_styled("restart", "Restart", button, .PowerAction { name: "reboot" })
-            }
-        }
-        if s.tab == .Display && s.modes.len() > 0 {
-            for row in 0..(s.modes.len() + 3) / 4 {
-                v.row("display-modes-$row", ui.Box { gap: 6.0 }) { mut v =>
-                    for i in row * 4..std.num.min(row * 4 + 4, s.modes.len()) {
-                        let label = s.modes[i].clone()
-                        v.button_styled("mode-$label", label, button, .Resolution { mode: label.clone() })
+            match s.tab {
+                .Wifi => {
+                    if s.available {
+                        switch_row(mut v, k, "radio", "Wi-Fi", if s.on { "On" } else { "Off" }, s.on, if s.on { .WifiOff } else { .WifiOn })
+                        v.row("more", ui.Box { w: .Fill }) { mut v => push(mut v, k, "networks", "wifi", "Choose a network", .Primary, .Networks) }
+                    } else { empty_note(mut v, k, "wifi", if s.detail.is_empty() { "No Wi-Fi adapter" } else { "You're on a wired connection" }, "Wi-Fi networks show here when there is an adapter") }
+                }
+                .Battery => {
+                    if s.available {
+                        v.col("meter", ui.Box { w: .Fill, h: .Fixed(14.0) }) { mut v =>
+                            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, wide, 14.0), fill: k.raised, radius: 7.0 })
+                            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, std.f32.max(14.0, wide * s.level / 100.0), 14.0), fill: if s.level < 16.0 { k.amber } else { k.green }, radius: 7.0 })
+                        }
                     }
+                    if !s.profiles.is_empty() {
+                        caption(mut v, k, "modes", "Power mode")
+                        v.row("profiles", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                            for name in s.profiles {
+                                chip(mut v, k, name, match name { "power-saver" => "Power saver", "balanced" => "Balanced", _ => "Performance" }, name == s.profile, .PowerProfile { name: name.clone() }, true)
+                            }
+                        }
+                    }
+                    if !s.available { empty_note(mut v, k, "battery", "No battery", "This computer runs on mains power") }
+                }
+                .Sound => {
+                    if s.available {
+                        v.row("volume", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                            tool(mut v, k, "mute", if s.on { "sound" } else { "mute" }, if s.on { "Mute" } else { "Unmute" }, !s.on, true, .Mute)
+                            slider(mut v, k, "level", if s.on { "Volume" } else { "Muted" }, "${s.level.to_u64()}%", s.level, 0.0, 100.0, wide - 44.0, { to, _start => .Volume { to } })
+                        }
+                    } else {
+                        let card = card_style(mut v, k)
+                        v.row("none", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center, style: card }) { mut v =>
+                            icon(mut v, "icon", "mute", 20.0, k.muted)
+                            v.text("text", "No speakers or headphones found", note)
+                        }
+                    }
+                    v.row("more", ui.Box { w: .Fill }) { mut v => push(mut v, k, "bluetooth", "bluetooth", "Bluetooth devices", .Plain, .Bluetooth) }
+                }
+                .Display => {
+                    if s.light >= 0.0 { slider(mut v, k, "light", "Brightness", "${s.light.to_u64()}%", s.light, 1.0, 100.0, wide, { to, _start => .Brightness { to } }) }
+                    if !s.modes.is_empty() {
+                        caption(mut v, k, "sizes", "Resolution")
+                        v.scroll("modes", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                            let tracks: [ui.GridTrack; 3] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
+                            v.grid("grid", ui.Box { w: .Fill, gap: 8.0 }, tracks) { mut v =>
+                                for mode in s.modes { chip(mut v, k, "mode-$mode", mode.replace("x", " × "), s.status.contains(mode), .Resolution { mode: mode.clone() }, true) }
+                            }
+                        }
+                    }
+                }
+                .Bar => switch_row(mut v, k, "metrics", "Show processor and memory use", "Live numbers on the right of the menu bar", s.metrics, .ToggleMetrics)
+                .Power => {
+                    let actions: [(str, str, str, str); 3] = [("suspend", "clock", "Sleep", "Keep everything open and save power"), ("reboot", "restart", "Restart", "Close everything and start again"), ("poweroff", "power", "Shut down", "Close everything and turn off")]
+                    for (name, symbol, label, detail) in actions { draw_power_row(mut v, k, name, symbol, label, detail, s.ask == name) }
                 }
             }
         }
-        v.button_styled("refresh", "Refresh", button, .Refresh)
     }
     v.key(.Escape, ui.Mods {}, .Quit)
+}
+
+/// Restart and shut down ask once more before they act.
+priv fn draw_power_row(mut v: ui.View<QuickMsg>, k: Look, name: str, symbol: str, label: str, detail: str, asking: bool) {
+    let card = v.style(ui.Style { bg: .Some(k.surface), border: .Some(if asking { k.accent } else { k.border }), border_w: 1.0, radius: 10.0, pad: ui.Insets.xy(14.0, 0.0) })
+    let title = ink_style(mut v, k.text, 13.5, ui.FACE_MEDIUM)
+    let note = ink_style(mut v, k.muted, 12.0, ui.FACE_REGULAR)
+    v.row("row-$name", ui.Box { w: .Fill, h: .Fixed(62.0), gap: 13.0, align: .Center, style: card }) { mut v =>
+        badge(mut v, "badge", symbol, 36.0, k.surface, k.accent)
+        v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+            v.text("title", label, title)
+            v.text("detail", if asking { "Unsaved work will be lost" } else { detail }, note)
+        }
+        push(mut v, k, "go", "", if asking { "$label now" } else { label }, if asking { .Danger } else { .Plain }, if asking || name == "suspend" { .PowerAction { name: name.clone() } } else { .Ask { name: name.clone() } })
+        if asking { push(mut v, k, "no", "", "Cancel", .Plain, .Ask { name: "" }) }
+    }
 }
 
 priv fn run_quick(initial_tab: QuickTab) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
     let state = QuickState { palette: read_native_palette(), tab: initial_tab }
     quick_refresh(mut state)
-    ui.app.run("hemOS Quick Settings", 760.0, 420.0, move state, draw_quick,
+    ui.app.run("hemOS Quick Settings", 720.0, 440.0, move state, draw_quick,
         { mut s, move msg, mut cmds =>
             match move msg {
                 .Tab { tab } => { s.tab = tab; quick_refresh(mut s) }
@@ -200,9 +244,9 @@ priv fn run_quick(initial_tab: QuickTab) -> u8 needs { std.sys.Env, std.sys.Fs, 
                     if (try std.sys.Fs.write_atomic("$dir/bar-metrics", bytes.view_of())).is_ok() { quick_refresh(mut s) }
                     else { s.detail = "Could not save bar settings" }
                 }
-                .Brightness { up } => {
+                .Brightness { to } => {
                     let command = std.sys.command("brightnessctl")
-                    command.args = ["set", if up { "+10%" } else { "10%-" }]
+                    command.args = ["set", "${std.f32.max(1.0, to).to_u64()}%"]
                     let result: Option<std.sys.Output> = try std.sys.Process.run(command)
                     quick_refresh(mut s)
                     if result.is_none() { s.detail = "Could not change brightness" }
@@ -212,9 +256,11 @@ priv fn run_quick(initial_tab: QuickTab) -> u8 needs { std.sys.Env, std.sys.Fs, 
                     command.args = ["set", name.clone()]
                     let result: Option<std.sys.Output> = try std.sys.Process.run(command)
                     quick_refresh(mut s)
-                    s.detail = if result.is_some() { "Power profile: $name" } else { "Could not change power profile" }
+                    if result.is_none() { s.detail = "Could not change power mode" }
                 }
+                .Ask { name } => s.ask = move name
                 .PowerAction { name } => {
+                    s.ask = ""
                     let command = std.sys.command("systemctl")
                     command.args = [name.clone()]
                     let result: Option<std.sys.Output> = try std.sys.Process.run(command)
@@ -240,8 +286,7 @@ priv fn run_quick(initial_tab: QuickTab) -> u8 needs { std.sys.Env, std.sys.Fs, 
                     command.args = match other {
                         .WifiOn => ["radio", "wifi", "on"]
                         .WifiOff => ["radio", "wifi", "off"]
-                        .Quieter => ["set-volume", "@DEFAULT_AUDIO_SINK@", "5%-"]
-                        .Louder => ["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+"]
+                        .Volume { to } => ["set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "${to.to_u64()}%"]
                         .Mute => ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]
                         _ => []
                     }

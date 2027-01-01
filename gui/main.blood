@@ -3,8 +3,6 @@ namespace hemos_gui
 priv struct AppTile {
     name: str
     exec_cmd: str
-    badge: str
-    color_idx: u64
     terminal: bool
 }
 
@@ -29,31 +27,6 @@ priv struct LauncherState {
     launch_terminal: bool
 }
 
-priv fn make_badge(name: str) -> str {
-    let trimmed = name.trim()
-    let bytes = std.bytes.of_str(trimmed)
-    if bytes.is_empty() { return "?" }
-    let out = std.bytes.Bytes.with_capacity(2)
-    let first = bytes[0]
-    out.push_byte(if first >= 97 && first <= 122 { first - 32 } else { first })
-    let second_set = false
-    let i: u64 = 1
-    while i < bytes.len() {
-        if bytes[i - 1] == 32 && bytes[i] != 32 {
-            let b = bytes[i]
-            out.push_byte(if b >= 97 && b <= 122 { b - 32 } else { b })
-            second_set = true
-            break
-        }
-        i += 1
-    }
-    if !second_set && bytes.len() >= 2 {
-        let b = bytes[1]
-        out.push_byte(if b >= 97 && b <= 122 { b - 32 } else { b })
-    }
-    out.to_str() ?? "?"
-}
-
 priv fn hash_name(s: str) -> u64 {
     let bytes = std.bytes.of_str(s)
     let h: u64 = 5381
@@ -61,16 +34,6 @@ priv fn hash_name(s: str) -> u64 {
         h = (h * 33 + b.to_u64()) % 65536
     }
     h
-}
-
-priv fn badge_color(idx: u64) -> ui.Color {
-    let m = idx % 6
-    if m == 0 { return ui.Color.srgb(217, 72, 95, 1.0) }   // hemOS crimson
-    if m == 1 { return ui.Color.srgb(99, 102, 241, 1.0) }  // indigo
-    if m == 2 { return ui.Color.srgb(56, 189, 248, 1.0) }  // sky cyan
-    if m == 3 { return ui.Color.srgb(74, 222, 128, 1.0) }  // emerald
-    if m == 4 { return ui.Color.srgb(245, 158, 11, 1.0) }  // amber
-    ui.Color.srgb(168, 85, 247, 1.0)                       // violet
 }
 
 priv fn binary_exists(exec_cmd: str) -> bool needs { std.sys.Fs } {
@@ -116,12 +79,9 @@ priv fn scan_dir(dir: str, mut out: Vec<AppTile>) needs { std.sys.Fs } {
             if is_junk_desktop(e.name, app.exec) || e.name == "chromium.desktop" || e.name == "firefox.desktop" { continue }
             if !binary_exists(app.exec) { continue }
             if has_tile(out.view_of(), app.name, app.exec) { continue }
-            let nm = app.name.clone()
             out.push(AppTile {
-                name: nm.clone()
+                name: app.name.clone()
                 exec_cmd: app.exec.clone()
-                badge: make_badge(nm)
-                color_idx: hash_name(nm)
                 terminal: app.terminal
             })
         }
@@ -131,33 +91,33 @@ priv fn scan_dir(dir: str, mut out: Vec<AppTile>) needs { std.sys.Fs } {
 priv fn load_apps() -> Vec<AppTile> needs { std.sys.Env, std.sys.Fs } {
     let out: Vec<AppTile> = []
     if binary_exists("hemos-terminal") {
-        out.push(AppTile { name: "Terminal", exec_cmd: "hemos-terminal", badge: ">_", color_idx: 1, terminal: false })
+        out.push(AppTile { name: "Terminal", exec_cmd: "hemos-terminal", terminal: false })
     } else if binary_exists("foot") {
-        out.push(AppTile { name: "Terminal", exec_cmd: "foot -c ~/.config/hemos/foot.ini", badge: ">_", color_idx: 1, terminal: false })
+        out.push(AppTile { name: "Terminal", exec_cmd: "foot -c ~/.config/hemos/foot.ini", terminal: false })
     } else if binary_exists("ghostty") {
-        out.push(AppTile { name: "Terminal", exec_cmd: "ghostty --window-decoration=false --copy-on-select=both", badge: ">_", color_idx: 1, terminal: false })
+        out.push(AppTile { name: "Terminal", exec_cmd: "ghostty --window-decoration=false --copy-on-select=both", terminal: false })
     }
     if binary_exists("chromium") || binary_exists("firefox") {
         let browser = if binary_exists("hemos-browser") { "hemos-browser" } else if binary_exists("chromium") { "chromium" } else { "firefox" }
-        out.push(AppTile { name: "Browser", exec_cmd: browser, badge: "CR", color_idx: 2, terminal: false })
+        out.push(AppTile { name: "Browser", exec_cmd: browser, terminal: false })
     }
     if !binary_exists("hemos-app") && binary_exists("thunar") {
-        out.push(AppTile { name: "Files", exec_cmd: "thunar", badge: "FL", color_idx: 4, terminal: false })
+        out.push(AppTile { name: "Files", exec_cmd: "thunar", terminal: false })
     }
     if binary_exists("hemos-hub") {
-        out.push(AppTile { name: "hemOS AI Hub", exec_cmd: "hemos-hub", badge: "AI", color_idx: 3, terminal: false })
+        out.push(AppTile { name: "hemOS AI Hub", exec_cmd: "hemos-hub", terminal: false })
     }
     if binary_exists("nvim") {
-        out.push(AppTile { name: "Neovim", exec_cmd: "nvim", badge: "NV", color_idx: 3, terminal: true })
+        out.push(AppTile { name: "Neovim", exec_cmd: "nvim", terminal: true })
     }
     if binary_exists("btop") {
-        out.push(AppTile { name: "System Monitor", exec_cmd: "btop", badge: "BT", color_idx: 0, terminal: true })
+        out.push(AppTile { name: "System Monitor", exec_cmd: "btop", terminal: true })
     }
     if binary_exists("nano") {
-        out.push(AppTile { name: "Nano", exec_cmd: "nano", badge: "NA", color_idx: 1, terminal: true })
+        out.push(AppTile { name: "Nano", exec_cmd: "nano", terminal: true })
     }
     if binary_exists("hemos") {
-        out.push(AppTile { name: "Next Theme", exec_cmd: "hemos theme next", badge: "TH", color_idx: 5, terminal: false })
+        out.push(AppTile { name: "Next Theme", exec_cmd: "hemos theme next", terminal: false })
     }
 
     scan_dir("/usr/share/applications", mut out)
@@ -195,52 +155,13 @@ priv fn truncate_label(s: str, max_len: u64) -> str {
 }
 
 priv fn draw_launcher(s: LauncherState, mut v: ui.View<Msg>) {
-    let palette = native_palette(s.theme)
-    let bg_root = theme_color(palette.bg)
-    let bg_search = theme_color(palette.surface)
-    let bg_hover = theme_color(palette.surface)
-    let bg_sel = theme_color(palette.surface)
-    let border_dim = theme_color(palette.border)
-    let text_main = theme_color(palette.text)
-    let text_muted = theme_color(palette.muted)
-
-    let root_st = v.style(ui.Style {
-        bg: .Some(bg_root)
-        border: .Some(border_dim)
-        border_w: 1.0
-        pad: ui.Insets { left: 24.0, top: 22.0, right: 24.0, bottom: 16.0, specified: true }
-    })
-    let search_st = v.style(ui.Style {
-        bg: .Some(bg_search)
-        border: .Some(border_dim)
-        border_w: 1.0
-        radius: 6.0
-        color: .Some(text_main)
-        pad: ui.Insets { left: 16.0, top: 9.0, right: 16.0, bottom: 9.0, specified: true }
-        font: ui.Font { size_pt: 15.0 }
-    })
-    let tile_st = v.style(ui.Style {
-        hover_bg: .Some(bg_hover)
-        radius: 6.0
-        pad: ui.Insets { left: 8.0, top: 14.0, right: 8.0, bottom: 12.0, specified: true }
-    })
-    let tile_sel_st = v.style(ui.Style {
-        bg: .Some(bg_sel)
-        hover_bg: .Some(bg_sel)
-        border: .Some(text_muted)
-        border_w: 1.0
-        radius: 6.0
-        pad: ui.Insets { left: 8.0, top: 14.0, right: 8.0, bottom: 12.0, specified: true }
-    })
-    let label_st = v.style(ui.Style {
-        color: .Some(text_main)
-        font: ui.Font { size_pt: 13.0, align: .Center }
-        text_align: .Some(.Center)
-    })
-    let footer_st = v.style(ui.Style {
-        color: .Some(text_muted)
-        font: ui.Font { size_pt: 11.0 }
-    })
+    let k = look_of(native_palette(s.theme))
+    let root = page_style(mut v, k, 0.0)
+    let bar = v.style(ui.Style { bg: .Some(k.surface), pad: ui.Insets.xy(22.0, 0.0) })
+    let field = v.style(ui.Style { bg: .Some(k.surface), color: .Some(if s.query.is_empty() { k.muted } else { k.text }), caret_ink: .Some(k.accent), font: ui.Font { size_pt: 18.0 }, pad: ui.Insets.xy(0.0, 9.0) })
+    let body = v.style(ui.Style { pad: ui.Insets.xy(18.0, 16.0) })
+    let label = ink_style(mut v, k.text, 12.5, ui.FACE_REGULAR)
+    let note = ink_style(mut v, k.muted, 11.5, ui.FACE_REGULAR)
     let no_mod = ui.Mods {}
     // Type to search immediately. Once clicked, the field owns editing keys.
     let chars = "abcdefghijklmnopqrstuvwxyz0123456789-."
@@ -256,58 +177,43 @@ priv fn draw_launcher(s: LauncherState, mut v: ui.View<Msg>) {
     v.key(.Enter, no_mod, .LaunchSelected)
     v.key(.Left, no_mod, .Move { delta: -1 })
     v.key(.Right, no_mod, .Move { delta: 1 })
-    v.key(.Up, no_mod, .Move { delta: -5 })
-    v.key(.Down, no_mod, .Move { delta: 5 })
-
-    v.col("root", ui.Box { style: root_st, w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
-        v.field(
-            "search",
-            "Search applications...",
-            s.query,
-            ui.FieldSpec { w: .Fill, h: .Fixed { pt: 44.0 }, style: search_st },
-            { move next => Msg.QueryChanged { text: move next } }
-        )
-
-        let cols: Vec<ui.GridTrack> = [
-            .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }
-        ]
-        v.scroll("apps_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.grid("apps_grid", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }, cols.view_of()) { mut v =>
-                let i: u64 = 0
-                while i < s.filtered.len() {
-                    let app = s.all[s.filtered[i]]
-                    let is_sel = i == s.selected
-                    let st = if is_sel { tile_sel_st } else { tile_st }
-                    let badge_bg = badge_color(app.color_idx)
-                    let icon_st = v.style(ui.Style {
-                        bg: .Some(badge_bg)
-                        radius: 14.0
-                        squircle: true
-                        color: .Some(ui.Color.srgb(255, 255, 255, 1.0))
-                        font: ui.Font { size_pt: 17.0, face: 4u8, align: .Center }
-                        text_align: .Some(.Center)
-                    })
-                    let tile_key = "app_$i"
-                    v.col(tile_key, ui.Box { style: st, w: .Fill, h: .Fixed { pt: 86.0 }, gap: 6.0, align: .Center, justify: .Center }) { mut v =>
-                        v.on_click(.Launch { idx: i })
-                        if s.icons.lookup(std.text.ascii_lower_str(app.name)) is .Some(icon) {
-                            v.image("icon", ui.Size { w: 40.0, h: 40.0 }, icon)
-                        } else {
-                            v.col("ic_$i", ui.Box { style: icon_st, w: .Fixed { pt: 40.0 }, h: .Fixed { pt: 40.0 }, align: .Center, justify: .Center }) { mut v =>
-                                v.text("bt_$i", app.badge, icon_st)
-                            }
+    v.key(.Up, no_mod, .Move { delta: -6 })
+    v.key(.Down, no_mod, .Move { delta: 6 })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, h: .Fixed(62.0), gap: 13.0, align: .Center, style: bar }) { mut v =>
+            icon(mut v, "glass", "search", 20.0, if s.query.is_empty() { k.muted } else { k.accent })
+            v.field("search", "Search apps", s.query, ui.FieldSpec { w: .Fill, h: .Fixed(44.0), style: field }, { move next => Msg.QueryChanged { text: move next } })
+            v.on_key(.Enter, no_mod, .LaunchSelected)
+        }
+        hairline(mut v, k, "line")
+        if s.filtered.is_empty() { empty_note(mut v, k, "search", "No apps found", "Nothing matches “${truncate_label(s.query, 40)}”") }
+        else {
+            let cols: [ui.GridTrack; 6] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
+            v.scroll("apps", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.grid("grid", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: body }, cols) { mut v =>
+                    for i in 0..s.filtered.len() {
+                        let app = s.all[s.filtered[i]]
+                        let active = i == s.selected
+                        let st = v.style(ui.Style {
+                            bg: .Some(if active { ui.Color.over_srgb(k.bg, k.accent, 0.17) } else { ui.Color.clear() })
+                            hover_bg: .Some(if active { ui.Color.over_srgb(k.bg, k.accent, 0.24) } else { ui.Color.over_srgb(k.bg, k.text, 0.06) })
+                            pressed_bg: .Some(k.press), radius: 12.0
+                        })
+                        v.col_at("app", i, ui.Box { w: .Fill, h: .Fixed(104.0), gap: 9.0, align: .Center, justify: .Center, style: st }) { mut v =>
+                            v.on_click(.Launch { idx: i })
+                            v.describe_label(app.name)
+                            app_icon(mut v, k, s.icons, app.name, 44.0)
+                            v.text("name", truncate_label(app.name, 18), label)
                         }
-                        v.text("nm_$i", truncate_label(app.name, 20), label_st)
                     }
-                    i += 1
                 }
             }
         }
-
-        v.row("footer", ui.Box { w: .Fill, h: .Hug, justify: .SpaceBetween, align: .Center }) { mut v =>
-            let noun = if s.filtered.len() == 1 { "app" } else { "apps" }
-            v.text("meta", "${s.filtered.len()} $noun", footer_st)
-            v.text("keys", "↑ ↓ Navigate   Enter Open   Esc Close", footer_st)
+        hairline(mut v, k, "line2")
+        v.row("foot", ui.Box { w: .Fill, h: .Fixed(32.0), align: .Center, style: bar }) { mut v =>
+            v.text("count", "${s.filtered.len()} ${if s.filtered.len() == 1 { "app" } else { "apps" }}", note)
+            v.space()
+            v.text("keys", "Arrows to move   Enter to open   Esc to close", note)
         }
     }
 }
@@ -392,9 +298,10 @@ priv fn run_gui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.Win
         let scene = ui.Scene.open<Msg>(2048, 860.0, 540.0)
         let text = ui.OutlineText {}
         let events = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+        let moving = false
         while !scene.quit {
             let frame = scene.step_host_with(state, mut win, draw_launcher)
-            if !(frame is ui.engine.FrameKind.Idle) || win.has_pending_submit() { let _ = win.present(mut scene, frame, false) }
+            show_frame(mut win, mut scene, frame, mut moving)
             let alive = win.poll_inputs_with(1000, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_launcher,
                 { mut s, move msg, move cmds => let c = move cmds; on_event(mut s, move msg, mut c); c })
             if !state.launch_cmd.is_empty() { launch_app(state.launch_cmd, state.launch_terminal); break }
@@ -426,7 +333,7 @@ priv fn dispatch_gui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, s
     let path = if args.len() > 1 && !args[1].starts_with("--") { args[1].clone() } else { "" }
     if args.len() > 0 {
         if args[0] == "setup" { return run_setup() }
-        if args[0] == "wallpapers" { return run_media(false, "", true) }
+        if args[0] == "wallpapers" { return run_wallpapers() }
         if args[0] == "calendar" { return run_calendar() }
         if args[0] == "wifi" { return run_quick(.Wifi) }
         if args[0] == "battery" { return run_quick(.Battery) }
@@ -434,12 +341,12 @@ priv fn dispatch_gui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, s
         if args[0] == "power" { return run_quick(.Power) }
         if args[0] == "display" { return run_quick(.Display) }
         if args[0] == "welcome" { return run_welcome() }
-        if args[0] == "files" { return run_essentials(.Files, path) }
+        if args[0] == "files" { return run_files(path) }
         if args[0] == "text" { return run_editor(path) }
-        if args[0] == "calculator" { return run_essentials(.Calculator, path) }
+        if args[0] == "calculator" { return run_calculator() }
         if args[0] == "screenshot-notice" { return run_screenshot_notice(path, args.len() > 2 && args[2] == "copied") }
         if args[0] == "image" { return run_pictures(path) }
-        if args[0] == "pdf" { return run_media(true, path, false) }
+        if args[0] == "pdf" { return run_pdf(path) }
         if args[0] == "desktop-pins" { return run_pin_manager(false) }
         if args[0] == "desktop-shortcuts" { return run_desktop_pins() }
         if args[0] == "bar-pins" { return run_pin_manager(true) }

@@ -96,3 +96,181 @@ test "calculator respects precedence and rejects malformed expressions" {
     assert(calc_result("1e+3 + 5") == "1005")
     assert(calc_result("1 2") == "Invalid expression")
 }
+
+@derive(Eq)
+priv enum CalcMsg { Key { value: str }, Equals, Back, Clear, Copy, Reuse { at: u64 }, Quit }
+
+priv struct CalcState {
+    palette: hemos.ThemePalette
+    input: str = ""
+    /// Shown instead of the live answer after an error.
+    error: str = ""
+    finished: bool = false
+    copied: bool = false
+    history: Vec<(str, str)> = []
+}
+
+/// The input as it reads on screen.
+priv fn calc_shown(input: str) -> str { input.replace("*", " × ").replace("/", " ÷ ").replace("+", " + ").replace("-", " − ") }
+
+/// The answer so far, or nothing while the sum is unfinished.
+priv fn calc_live(input: str) -> str {
+    if input.is_empty() || (try std.num.parse_f64(input)).is_ok() { return "" }
+    let answer = calc_result(calc_source(input))
+    if (try std.num.parse_f64(answer)).is_ok() { answer } else { "" }
+}
+
+/// `%` means divided by a hundred.
+priv fn calc_source(input: str) -> str { input.replace("%", "/100") }
+
+priv fn calc_key(mut s: CalcState, key: str) {
+    if key == "()" { calc_key(mut s, next_bracket(s.input)); return }
+    let binary = key == "+" || key == "-" || key == "*" || key == "/" || key == "%"
+    if s.finished && !binary { s.input = "" }
+    s.finished = false
+    s.copied = false
+    s.error = ""
+    let n = s.input.len()
+    // A second operator replaces the first, so 5 + × 2 means 5 × 2.
+    if binary && key != "-" && key != "%" && n > 0 {
+        let last = s.input.byte(n - 1)
+        if last == 43u8 || last == 45u8 || last == 42u8 || last == 47u8 { s.input = s.input[0..n - 1].clone() }
+    }
+    if s.input.len() < 128 { s.input.push(key) }
+}
+
+/// Closes an open bracket after a value, otherwise opens one.
+priv fn next_bracket(input: str) -> str {
+    let open: u64 = 0
+    for b in std.bytes.of_str(input) { if b == 40u8 { open += 1 } else if b == 41u8 && open > 0 { open -= 1 } }
+    if open == 0 || input.is_empty() { return "(" }
+    let last = input.byte(input.len() - 1)
+    if last == 41u8 || last == 37u8 || last == 46u8 || (last >= 48u8 && last <= 57u8) { ")" } else { "(" }
+}
+
+priv fn calc_equals(mut s: CalcState) {
+    if s.input.is_empty() || s.finished { return }
+    let answer = calc_result(calc_source(s.input))
+    if (try std.num.parse_f64(answer)).is_err() { s.error = answer; return }
+    s.history.push((s.input.clone(), answer.clone()))
+    if s.history.len() > 50 { let _ = try s.history.remove(0) }
+    s.input = answer
+    s.finished = true
+}
+
+priv fn draw_calculator(s: CalcState, mut v: ui.View<CalcMsg>) {
+    let k = look_of(s.palette)
+    let root = v.style(ui.Style { bg: .Some(k.bg), pad: ui.Insets.all(14.0) })
+    let past = ink_style(mut v, k.muted, 12.5, ui.FACE_REGULAR)
+    let live = ink_style(mut v, if s.error.is_empty() { k.muted } else { k.amber }, 17.0, ui.FACE_REGULAR)
+    let shown = if s.input.is_empty() { "0" } else { calc_shown(s.input) }
+    let wide = v.width() - 36.0
+    // Long sums shrink, then show their end.
+    let big: f32 = 40.0
+    let need = v.measure_text(shown, ui.Font { size_pt: big, face: ui.FACE_LIGHT, explicit_face: true })
+    let size = std.f32.max(18.0, std.f32.min(big, big * wide / std.f32.max(need, 1.0)))
+    let fits = std.num.max((wide / (size * 0.56)).to_u64(), 8)
+    let line = if shown.len() > fits + 6 && size <= 18.0 { "…${shown[shown.floor_char_boundary(shown.len() - fits)..shown.len()]}" } else { shown }
+    let value = ink_style(mut v, k.text, size, ui.FACE_LIGHT)
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: root }) { mut v =>
+        v.col("display", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, gap: 4.0 }) { mut v =>
+            let n = s.history.len()
+            let first = if n > 3 { n - 3 } else { 0 }
+            for i in first..n {
+                let row = v.style(ui.Style { hover_bg: .Some(k.hover), bg: .Some(ui.Color.clear()), radius: 5.0, pad: ui.Insets.xy(6.0, 2.0) })
+                v.row_at("past", i, ui.Box { w: .Hug, h: .Hug, style: row }) { mut v =>
+                    v.on_click(.Reuse { at: i })
+                    v.text("sum", truncate_label("${calc_shown(s.history[i].0)} = ${s.history[i].1}", 44), past)
+                }
+            }
+            v.spacer("gap", .Fill, .Fixed(4.0))
+            v.row("line", ui.Box { w: .Fill, h: .Fixed(50.0), align: .Center }) { mut v =>
+                v.space()
+                v.text("value", line, value)
+                v.spacer("edge", .Fixed(6.0), .Fixed(1.0))
+            }
+            v.row("answer", ui.Box { w: .Fill, h: .Fixed(28.0), align: .Center }) { mut v =>
+                if s.finished { tool(mut v, k, "copy", if s.copied { "check" } else { "copy" }, if s.copied { "Copied" } else { "Copy answer" }, s.copied, true, .Copy, .Above) }
+                v.space()
+                let answer = if !s.error.is_empty() { s.error.clone() } else if s.finished { "" } else { calc_live(s.input) }
+                v.text("live", if answer.is_empty() || !s.error.is_empty() { answer } else { "= $answer" }, live)
+                v.spacer("edge", .Fixed(6.0), .Fixed(1.0))
+            }
+        }
+        let keys: [[str; 4]; 5] = [["C", "back", "%", "/"], ["7", "8", "9", "*"], ["4", "5", "6", "-"], ["1", "2", "3", "+"], ["()", "0", ".", "="]]
+        for r in 0..5 {
+            v.row_at("keys", r, ui.Box { w: .Fill, h: .Fixed(54.0), gap: 8.0 }) { mut v => for c in 0..4 { calc_button(mut v, k, keys[r][c]) } }
+        }
+    }
+    for ch in 48u32..58u32 { v.key(.Char { ch }, ui.Mods {}, .Key { value: "${ch - 48u32}" }) }
+    let more: [(u32, str); 8] = [(46u32, "."), (43u32, "+"), (45u32, "-"), (42u32, "*"), (47u32, "/"), (40u32, "("), (41u32, ")"), (37u32, "%")]
+    for (ch, value) in more {
+        v.key(.Char { ch }, ui.Mods {}, .Key { value: value.clone() })
+        v.key(.Char { ch }, ui.Mods { shift: true }, .Key { value: value.clone() })
+    }
+    ctrl_key(mut v, 99u32, false, .Copy)
+    v.key(.Char { ch: 61u32 }, ui.Mods {}, .Equals)
+    v.key(.Enter, ui.Mods {}, .Equals)
+    v.key(.Backspace, ui.Mods {}, .Back)
+    v.key(.Delete, ui.Mods {}, .Clear)
+    v.key(.Escape, ui.Mods {}, if s.input.is_empty() { .Quit } else { .Clear })
+}
+
+priv fn calc_button(mut v: ui.View<CalcMsg>, k: Look, key: str) {
+    let number = key == "." || (key.len() == 1 && key.byte(0) >= 48u8 && key.byte(0) <= 57u8)
+    let equals = key == "="
+    let sign = key == "/" || key == "*" || key == "-" || key == "+"
+    let bg = if equals { k.accent } else if number { k.raised } else if sign { ui.Color.over_srgb(k.bg, k.accent, 0.16) } else { ui.Color.over_srgb(k.bg, k.text, 0.12) }
+    let ink = if equals { k.on_accent } else if sign { ui.Color.over_srgb(k.accent, k.text, 0.35) } else { k.text }
+    let id = v.scope_id().child(key)
+    let st = v.style(ui.Style {
+        bg: .Some(bg), hover_bg: .Some(ui.Color.over_srgb(bg, k.text, 0.1)), pressed_bg: .Some(ui.Color.over_srgb(bg, k.text, 0.2)), radius: 12.0, focus_for: id
+    })
+    let face = ink_style(mut v, ink, if sign || equals { 24.0 } else { 20.0 }, if equals { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+    let msg: CalcMsg = match key { "C" => .Clear, "back" => .Back, "=" => .Equals, _ => .Key { value: key.clone() } }
+    v.row(key, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(move msg)
+        v.describe_label(key)
+        if key == "back" { icon(mut v, "icon", "backspace", 22.0, ink); return }
+        v.text("label", match key { "()" => "( )", "/" => "÷", "*" => "×", "-" => "−", "C" => "C", _ => key }, face)
+    }
+}
+
+priv fn run_calculator() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    let state = CalcState { palette: read_native_palette() }
+    ui.app.run("hemOS Calculator", 340.0, 520.0, move state, draw_calculator,
+        { mut s, move msg, mut cmds =>
+            match move msg {
+                .Key { value } => calc_key(mut s, value)
+                .Equals => calc_equals(mut s)
+                .Back => {
+                    if s.finished { s.input = "" }
+                    else if !s.input.is_empty() { s.input = s.input[0..s.input.len() - 1].clone() }
+                    s.finished = false
+                    s.error = ""
+                }
+                .Clear => { s.input = ""; s.error = ""; s.finished = false; s.copied = false }
+                .Copy => { if !s.input.is_empty() { write_clip(if s.finished { s.input.clone() } else { calc_result(calc_source(s.input)) }); s.copied = true } }
+                .Reuse { at } => { if at < s.history.len() { s.input = s.history[at].1.clone(); s.finished = true; s.error = "" } }
+                .Quit => cmds.quit()
+            }
+        })
+}
+
+test "calculator keys replace operators, carry answers on and keep errors visible" {
+    let s = CalcState { palette: native_palette("obsidian") }
+    for key in ["5", "+", "*", "2"] { calc_key(mut s, key) }
+    assert(s.input == "5*2" && calc_live(s.input) == "10")
+    calc_equals(mut s)
+    assert(s.input == "10" && s.finished)
+    calc_key(mut s, "+")
+    calc_key(mut s, "1")
+    assert(s.input == "10+1")
+    calc_equals(mut s)
+    calc_key(mut s, "7")
+    assert(s.input == "7")
+    for key in ["/", "0"] { calc_key(mut s, key) }
+    calc_equals(mut s)
+    assert(s.error == "Cannot divide by zero" && s.input == "7/0")
+    assert(calc_result(calc_source("50%*4")) == "2")
+}

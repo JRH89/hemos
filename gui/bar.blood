@@ -27,6 +27,7 @@ priv struct BarState {
     clock_text: str
     started: bool
     metrics: bool = false
+    charge: u64 = 101
     pins: Vec<AppPin> = []
     pins_raw: str = ""
     icons: Map<str, ui.ImageId> = Map.new()
@@ -62,17 +63,18 @@ priv fn refresh_bar(mut s: BarState) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
     let battery = battery_file()
     let bat = if battery.is_empty() { "" } else { read_txt("$battery/capacity") }
     let m = hemos.parse_host_metrics(mem, up, bat)
-    s.mem_text = "RAM ${m.mem_pct}%"
+    s.mem_text = "${m.mem_pct}%"
     let load_raw = read_txt("/proc/loadavg").trim()
     let ltoks = load_raw.split(" ")
-    s.load_text = if ltoks.len() > 0 && !ltoks[0].is_empty() { "CPU ${ltoks[0]}" } else { "CPU 0.0" }
-    s.bat_text = if m.has_battery { "BAT ${m.battery_pct}%" } else { "AC" }
+    s.load_text = if ltoks.len() > 0 && !ltoks[0].is_empty() { ltoks[0].clone() } else { "0.0" }
+    s.bat_text = if m.has_battery { "${m.battery_pct}%" } else { "" }
+    s.charge = if m.has_battery { m.battery_pct } else { 101 }
 
     let home = std.sys.Env.var("HOME") ?? "/tmp"
     let th = read_txt(std.path.join(home, ".config/hemos/theme")).trim()
     s.theme_name = if th.is_empty() { "obsidian" } else { th }
 
-    let clk = run_sh_out("date '+%a %d %b  %H:%M'")
+    let clk = run_sh_out("date '+%a %b %-d   %H:%M'")
     s.clock_text = if clk.is_empty() { "--:--" } else { clk }
 
     s.metrics = read_txt("$home/.config/hemos/bar-metrics").trim() == "on"
@@ -107,129 +109,72 @@ priv fn switch_workspace(mut s: BarState, ws: u64) needs { std.sys.Env, std.sys.
 }
 
 priv fn draw_bar(s: BarState, mut v: ui.View<BarMsg>) {
-    let palette = native_palette(s.theme_name)
-    let bg = theme_color(palette.bg)
-    let hover = theme_color(palette.surface)
-    let hairline = theme_color(palette.border)
-    let accent = theme_color(palette.accent)
-    let accent_soft = theme_color(palette.border)
-    let green = theme_color(palette.green)
-    let text_main = theme_color(palette.text)
-    let text_muted = theme_color(palette.muted)
-    let text_dim = theme_color(palette.muted)
-
-    let root_st = v.style(ui.Style {
-        bg: .Some(bg)
-        border: .Some(hairline)
-        border_w: 1.0
-        pad: ui.Insets { left: 16.0, top: 0.0, right: 16.0, bottom: 0.0, specified: true }
-    })
-    let brand_st = v.style(ui.Style {
-        hover_bg: .Some(accent_soft)
-        radius: 6.0
-        color: .Some(accent)
-        pad: ui.Insets { left: 8.0, top: 4.0, right: 8.0, bottom: 4.0, specified: true }
-        font: ui.Font { size_pt: 12.0, face: 4u8 }
-    })
-    let ws_st = v.style(ui.Style {
-        hover_bg: .Some(hover)
-        radius: 6.0
-        color: .Some(text_dim)
-        pad: ui.Insets { left: 8.0, top: 3.0, right: 8.0, bottom: 3.0, specified: true }
-        font: ui.Font { size_pt: 12.0 }
-    })
-    let ws_active_st = v.style(ui.Style {
-        bg: .Some(accent_soft)
-        hover_bg: .Some(accent_soft)
-        radius: 6.0
-        color: .Some(text_main)
-        pad: ui.Insets { left: 9.0, top: 3.0, right: 9.0, bottom: 3.0, specified: true }
-        font: ui.Font { size_pt: 12.0, face: 4u8 }
-    })
-    let sep_st = v.style(ui.Style {
-        color: .Some(hairline)
-        font: ui.Font { size_pt: 12.0 }
-    })
-    let clock_st = v.style(ui.Style {
-        bg: .Some(bg)
-        hover_bg: .Some(hover)
-        color: .Some(text_main)
-        font: ui.Font { size_pt: 12.0, face: 3u8 }
-    })
-    let item_st = v.style(ui.Style {
-        hover_bg: .Some(hover)
-        radius: 6.0
-        color: .Some(text_muted)
-        pad: ui.Insets { left: 8.0, top: 3.0, right: 8.0, bottom: 3.0, specified: true }
-        font: ui.Font { size_pt: 11.5 }
-    })
-    let ai_st = v.style(ui.Style {
-        hover_bg: .Some(ui.Color.srgb(18, 40, 30, 1.0))
-        radius: 6.0
-        color: .Some(green)
-        pad: ui.Insets { left: 8.0, top: 3.0, right: 8.0, bottom: 3.0, specified: true }
-        font: ui.Font { size_pt: 11.5, face: 4u8 }
-    })
-
-    v.row("bar_root", ui.Box { style: root_st, w: .Fill, h: .Fill, justify: .SpaceBetween, align: .Center }) { mut v =>
-        // Left: hemOS launcher trigger + clean workspaces 1..5
-        v.row("bar_left", ui.Box { w: .Hug, h: .Hug, gap: 4.0, align: .Center }) { mut v =>
-            v.row("btn_menu", ui.Box { style: brand_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
-                v.on_click(.OpenLauncher)
-                v.on_right_click(.ManagePins)
-                if s.icons.lookup("hemos") is .Some(logo) {
-                    v.image("logo", ui.Size { w: 24.0, h: 24.0 }, logo)
-                } else { v.text("lbl_menu", "≡", brand_st) }
-            }
-            v.text("sep_l", "|", sep_st)
-            let ws: u64 = 1
-            while ws <= 5 {
-                let st = if ws == s.active_ws { ws_active_st } else { ws_st }
-                v.row("ws_$ws", ui.Box { style: st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
-                    v.on_click(.SwitchWs { ws })
-                    v.text("wsl_$ws", "$ws", st)
-                }
-                ws += 1
-            }
-            for i in 0..std.num.min(s.pins.len(), 4) {
-                let name = s.pins[i].name.clone()
-                v.row("pin-$i", ui.Box { style: ws_st, align: .Center }) { mut v =>
-                    v.on_click(.LaunchPin { index: i })
+    let k = look_of(native_palette(s.theme_name))
+    let root = v.style(ui.Style { bg: .Some(k.bg), pad: ui.Insets.xy(10.0, 0.0) })
+    let line = v.style(ui.Style { bg: .Some(k.border) })
+    let item = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(k.hover), pressed_bg: .Some(k.press), radius: 7.0, pad: ui.Insets.xy(8.0, 0.0) })
+    let clock = ink_style(mut v, k.text, 12.5, ui.FACE_MEDIUM)
+    let note = ink_style(mut v, k.muted, 12.0, ui.FACE_MEDIUM)
+    v.col("bar", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("row", ui.Box { style: root, w: .Fill, h: .Fill, align: .Center }) { mut v =>
+            // Equal sides keep the clock in the middle of the screen.
+            v.row("left", ui.Box { w: .Fill, h: .Fill, gap: 3.0, align: .Center }) { mut v =>
+                v.row("menu", ui.Box { style: item, w: .Hug, h: .Fixed(28.0), align: .Center }) { mut v =>
+                    v.on_click(.OpenLauncher)
                     v.on_right_click(.ManagePins)
-                    if s.icons.lookup(std.text.ascii_lower_str(name)) is .Some(icon) {
-                        v.image("icon", ui.Size { w: 18.0, h: 18.0 }, icon)
-                    } else { v.text("label", truncate_label(name, 9), ws_st) }
+                    v.describe_label("Apps")
+                    if s.icons.lookup("hemos") is .Some(logo) { v.image("logo", ui.Size { w: 22.0, h: 22.0 }, logo) } else { icon(mut v, "logo", "grid", 17.0, k.accent) }
                 }
+                divider(mut v, k, "d1")
+                for ws in 1..6 {
+                    let on = ws == s.active_ws
+                    let st = v.style(ui.Style { bg: .Some(if on { ui.Color.over_srgb(k.bg, k.accent, 0.24) } else { ui.Color.clear() }), hover_bg: .Some(if on { ui.Color.over_srgb(k.bg, k.accent, 0.32) } else { k.hover }), radius: 7.0 })
+                    let face = ink_style(mut v, if on { k.text } else { k.muted }, 12.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+                    v.row_at("space", ws, ui.Box { style: st, w: .Fixed(if on { 34.0 } else { 26.0 }), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v =>
+                        v.on_click(.SwitchWs { ws })
+                        v.describe_label("Space $ws")
+                        v.text("label", "$ws", face)
+                    }
+                }
+                if !s.pins.is_empty() { divider(mut v, k, "d2") }
+                for i in 0..std.num.min(s.pins.len(), 4) {
+                    v.row_at("pin", i, ui.Box { style: item, w: .Hug, h: .Fixed(28.0), align: .Center }) { mut v =>
+                        v.on_click(.LaunchPin { index: i })
+                        v.on_right_click(.ManagePins)
+                        v.describe_label(s.pins[i].name)
+                        app_icon(mut v, k, s.icons, s.pins[i].name, 18.0)
+                    }
+                }
+            }
+            v.row("clock", ui.Box { style: item, w: .Hug, h: .Fixed(28.0), align: .Center }) { mut v =>
+                v.on_click(.OpenCalendar)
+                v.text("time", s.clock_text, clock)
+            }
+            v.row("right", ui.Box { w: .Fill, h: .Fill, gap: 1.0, align: .Center, justify: .End }) { mut v =>
+                if s.metrics {
+                    bar_item(mut v, item, note, "cpu", "cpu", s.load_text, "Processor load", k.muted, .OpenHub)
+                    bar_item(mut v, item, note, "memory", "memory", s.mem_text, "Memory in use", k.muted, .OpenHub)
+                    divider(mut v, k, "d3")
+                }
+                bar_item(mut v, item, note, "hub", "spark", "", "Control center", k.accent, .OpenHub)
+                bar_item(mut v, item, note, "theme", "filters", "", "Next theme", k.text, .CycleTheme)
+                bar_item(mut v, item, note, "wifi", "wifi", "", "Network", k.text, .OpenWifi)
+                bar_item(mut v, item, note, "sound", "sound", "", "Sound", k.text, .OpenSound)
+                bar_item(mut v, item, note, "display", "display", "", "Display", k.text, .OpenDisplay)
+                if s.charge <= 100 { bar_item(mut v, item, note, "battery", "battery", s.bat_text, "Battery", if s.charge < 16 { k.amber } else { k.text }, .OpenBattery) }
+                bar_item(mut v, item, note, "power", "power", "", "Power", k.text, .OpenPower)
             }
         }
+        v.col("line", ui.Box { w: .Fill, h: .Fixed(1.0), style: line }) { mut v => v.decorative() }
+    }
+}
 
-        // Center: crisp date & time
-        v.button_styled("bar_clk", s.clock_text, clock_st, .OpenCalendar)
-
-        // Right: clean flat indicators (AI Hub, RAM, CPU, theme, power)
-        v.row("bar_right", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
-            v.row("btn_ai", ui.Box { style: ai_st, w: .Hug, h: .Hug, align: .Center }) { mut v =>
-                v.on_click(.OpenHub)
-                v.text("lbl_ai", "AI", ai_st)
-            }
-            if s.metrics {
-                v.row("ch_mem", ui.Box { style: item_st, w: .Hug, h: .Hug }) { mut v =>
-                    v.text("tm", s.mem_text, item_st)
-                }
-                v.row("ch_cpu", ui.Box { style: item_st, w: .Hug, h: .Hug }) { mut v =>
-                    v.text("tc", s.load_text, item_st)
-                }
-            }
-            v.row("ch_th", ui.Box { style: item_st, w: .Hug, h: .Hug }) { mut v =>
-                v.on_click(.CycleTheme)
-                v.text("tt", s.theme_name, item_st)
-            }
-            v.button_styled("wifi", "Wi-Fi", clock_st, .OpenWifi)
-            v.button_styled("battery", s.bat_text, clock_st, .OpenBattery)
-            v.button_styled("sound", "Sound", clock_st, .OpenSound)
-            v.button_styled("display", "Display", clock_st, .OpenDisplay)
-            v.button_styled("power", "Power", clock_st, .OpenPower)
-        }
+priv fn bar_item(mut v: ui.View<BarMsg>, st: ui.StyleId, face: ui.StyleId, key: str, symbol: str, text: str, label: str, ink: ui.Color, msg: BarMsg) {
+    v.row(key, ui.Box { style: st, w: .Hug, h: .Fixed(28.0), gap: 6.0, align: .Center }) { mut v =>
+        v.on_click(msg)
+        v.describe_label(label)
+        icon(mut v, "icon", symbol, 16.0, ink)
+        if !text.is_empty() { v.text("text", text, face) }
     }
 }
 
@@ -291,12 +236,11 @@ priv fn run_bar_layer(mut state: BarState) -> u8 needs { std.sys.Env, std.sys.Fs
     let last_refresh = std.sys.Clock.now()
     let last_workspace_check = last_refresh
 
+    let moving = false
     while !scene.quit {
         // The layer runs outside ui.app.Runner, so submit each newly encoded frame.
         let frame = scene.step_host_with(state, mut win, draw_bar)
-        if !(frame is ui.engine.FrameKind.Idle) || win.has_pending_submit() {
-            let _ = win.present(mut scene, frame, false)
-        }
+        show_frame(mut win, mut scene, frame, mut moving)
         let alive = win.poll_inputs_with(
             200,
             mut evs.items.slice_mut(0, 64),
@@ -356,9 +300,9 @@ priv fn run_bar_layer(mut state: BarState) -> u8 needs { std.sys.Env, std.sys.Fs
 pub fn run_bar_gui() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, ui.WindowHost, ui.WaylandHost } {
     let state = BarState {
         active_ws: 1
-        mem_text: "RAM --%"
-        load_text: "CPU --"
-        bat_text: "AC"
+        mem_text: "--%"
+        load_text: "--"
+        bat_text: ""
         theme_name: "obsidian"
         clock_text: "--:--"
         started: false

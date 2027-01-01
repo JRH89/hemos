@@ -1,133 +1,5 @@
+/// The PDF viewer, wallpaper gallery and screenshot popup.
 namespace hemos_gui
-
-@derive(Eq)
-priv enum MediaMsg {
-    Path { value: str }
-    Preset { index: u64 }
-    Open
-    Browse { directory: str }
-    ChooseFile { path: str }
-    CancelBrowse
-    PreviousPage
-    NextPage
-    Rotate
-    Grayscale
-    SaveCopy
-    Compress
-    SetWallpaper
-    Quit
-}
-
-priv struct MediaState {
-    palette: hemos.ThemePalette
-    pdf: bool
-    gallery: bool = false
-    directory: str = ""
-    choices: Vec<std.sys.DirEntry> = []
-    path: str = ""
-    opened: str = ""
-    notice: str = ""
-    page: u64 = 1
-    pages: u64 = 1
-    pixels: Option<image.Image> = .None
-    texture: ui.ImageId = ui.ImageId.none()
-    pending: Option<MediaMsg> = .None
-}
-
-priv fn draw_media(s: MediaState, mut v: ui.View<MediaMsg>) {
-    let available_width = std.f32.max(1.0, v.width() - 46.0)
-    let available_height = std.f32.max(1.0, v.height() - (if s.gallery { 310.0 } else { 192.0 }))
-    let surface = desk_surface(mut v, s.palette)
-    let button = desk_button(mut v, s.palette)
-    let heading = v.style(ui.Style { color: .Some(theme_color(s.palette.text)), font: ui.Font { size_pt: 22.0 } })
-    let text = v.style(ui.Style { color: .Some(theme_color(s.palette.text)), font: ui.Font { size_pt: 13.0 } })
-    if !s.directory.is_empty() {
-        v.col("picker", ui.Box { style: surface, w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
-            v.row("location", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                v.button_styled("home", "Home", button, .Browse { directory: "" })
-                v.button_styled("up", "Up", button, .Browse { directory: std.path.parent(s.directory) ?? "/" })
-                v.button_styled("cancel", "Cancel", button, .CancelBrowse)
-            }
-            v.text("directory", s.directory, text)
-            if s.choices.is_empty() { v.text("empty", "No matching files in this folder.", text) }
-            v.scroll("results", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.col("entries", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                    for entry in s.choices {
-                        let file = std.path.join(s.directory, entry.name)
-                        let folder = entry.kind == .Dir
-                        let action = if folder { MediaMsg.Browse { directory: file } } else { MediaMsg.ChooseFile { path: file } }
-                        let label = if folder { "${entry.name}/" } else { entry.name.clone() }
-                        v.button_box("entry-${entry.name}", label, .Fill, .Hug, button, move action)
-                    }
-                }
-            }
-            if !s.notice.is_empty() { v.text("notice", s.notice, text) }
-            v.key(.Escape, ui.Mods {}, .CancelBrowse)
-        }
-        return
-    }
-    v.col("root", ui.Box { style: surface, w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
-        v.row("document-header", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
-            v.text("title", if s.gallery { "Wallpapers" } else if s.pdf { "PDF Viewer" } else { "Images" }, heading)
-            if !s.opened.is_empty() {
-                v.text("filename", truncate_label(std.path.file_name(s.opened) ?? s.opened.clone(), 40), text)
-            }
-            v.button_styled("browse", "Browse files", button, .Browse { directory: "" })
-        }
-        v.row("path-row", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-            v.field("path", if s.pdf { "PDF path" } else { "Image path" }, s.path, ui.FieldSpec { style: text }, { move value => .Path { value: move value } })
-            v.button_styled("open", "Open", button, .Open)
-        }
-        if s.gallery {
-            let themes: Vec<str> = ["Obsidian", "Dusk", "Paper", "Nord"]
-            let choices: Vec<str> = ["Serene", "Geometry", "Abstract"]
-            for theme in 0..4 {
-                v.row("themes-$theme", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                    v.row("name-$theme", ui.Box { w: .Fixed(96.0), align: .Center }) { mut v => v.text("label", themes[theme], text) }
-                    for choice in 0..3 {
-                        v.button_box("choice-$choice", choices[choice], .Fill, .Hug, button,
-                            .Preset { index: theme * 3 + choice })
-                    }
-                }
-            }
-            v.row("familiar-wallpapers", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                v.button_styled("github", "GitHub Dark", button, .Preset { index: 12 })
-                v.button_styled("catppuccin", "Catppuccin Mocha", button, .Preset { index: 13 })
-                v.button_styled("tokyo", "Tokyo Night", button, .Preset { index: 14 })
-            }
-        }
-        if s.pixels is .Some(p) {
-            if s.pdf {
-                v.row("tools", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    v.button_styled("prev", "Previous", button, .PreviousPage)
-                    v.text("page", "Page ${s.page} / ${s.pages}", text)
-                    v.button_styled("next", "Next", button, .NextPage)
-                }
-                v.key(.PageUp, ui.Mods {}, .PreviousPage)
-                v.key(.PageDown, ui.Mods {}, .NextPage)
-            } else {
-                v.row("tools", ui.Box { gap: 8.0 }) { mut v =>
-                    v.button_styled("rotate", "Rotate right", button, .Rotate)
-                    v.button_styled("gray", "Grayscale", button, .Grayscale)
-                    v.button_styled("save", "Save PNG copy", button, .SaveCopy)
-                    if s.opened.ends_with(".png") { v.button_styled("compress", "Compress PNG losslessly", button, .Compress) }
-                    v.button_styled("wallpaper", "Set as wallpaper", button, .SetWallpaper)
-                }
-            }
-            let fit_width = available_width / p.w.to_f32()
-            let scale = if s.pdf { fit_width } else { std.f32.min(fit_width, available_height / p.h.to_f32()) }
-            v.scroll("preview", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.image("image", ui.Size { w: p.w.to_f32() * scale, h: p.h.to_f32() * scale }, s.texture)
-            }
-        } else {
-            let guidance = if s.gallery { "Choose a wallpaper to preview it." } else if s.pdf { "Choose a PDF to read." } else { "Choose an image to view or edit." }
-            v.text("empty", guidance, text)
-        }
-        if !s.notice.is_empty() { v.text("notice", s.notice, text) }
-    }
-    v.key(.Enter, ui.Mods {}, .Open)
-    v.key(.Escape, ui.Mods {}, .Quit)
-}
 
 priv fn read_image(file: str) -> Option<image.Image> needs { std.sys.Fs } {
     let bytes = (try std.sys.Fs.read_regular_bounded(file, 33554432)).ok()?
@@ -145,41 +17,6 @@ priv fn pdf_pages(file: str) -> u64 needs { std.sys.Process } {
     0
 }
 
-priv fn pdf_page(file: str, page: u64) -> Option<image.Image> needs { std.sys.Process } {
-    let cmd = std.sys.command("pdftoppm")
-    cmd.args = ["-f", "$page", "-l", "$page", "-singlefile", "-scale-to", "1440", "-png", file.clone()]
-    cmd.timeout_ns = 7000000000
-    let out = (try std.sys.run_bytes(cmd, 12582912)).ok()?
-    if out.truncated || out.timed_out { return .None }
-    (try image.decode(out.stdout.view_of(), image.Caps { max_pixels: 2073600 })).ok()
-}
-
-priv fn rotate_right(p: image.Image) -> image.Image {
-    let width = p.w.to_u64()
-    let height = p.h.to_u64()
-    let rgba = Vec.with_capacity<u8>(width * height * 4)
-    for y in 0..width {
-        for x in 0..height {
-            let at = ((height - x - 1) * width + y) * 4
-            for offset in 0..4 { rgba.push(p.pixels[at + offset]) }
-        }
-    }
-    image.Image { w: p.h, h: p.w, pixels: rgba }
-}
-
-priv fn gray_image(p: image.Image) -> image.Image {
-    let rgba = Vec.with_capacity<u8>(p.pixels.len())
-    for i in 0..(p.pixels.len() / 4) {
-        let at = i * 4
-        let shade = ((p.pixels[at].to_u64() * 21 + p.pixels[at + 1].to_u64() * 72 + p.pixels[at + 2].to_u64() * 7) / 100).to_u8()
-        rgba.push(shade)
-        rgba.push(shade)
-        rgba.push(shade)
-        rgba.push(p.pixels[at + 3])
-    }
-    image.Image { w: p.w, h: p.h, pixels: rgba }
-}
-
 priv fn legacy_wallpaper_path() -> str needs { std.sys.Env } {
     std.path.join(std.sys.Env.var("HOME") ?? "/tmp", ".config/hemos/wallpaper.png")
 }
@@ -195,152 +32,407 @@ priv fn remove_wallpaper(path: str) -> bool needs { std.sys.Fs } {
     !(std.sys.Fs.exists(path) ?? false) || (try std.sys.Fs.remove(path)).is_ok()
 }
 
-priv fn wallpaper_preset(index: u64) -> str {
-    if index >= 12 {
-        let names: Vec<str> = ["github-dark", "catppuccin", "tokyo-night"]
-        return "/usr/share/hemos/wallpapers/${names[index - 12]}-default.png"
-    }
-    let names: Vec<str> = ["obsidian", "dusk", "paper", "nord"]
-    let styles: Vec<str> = ["serene", "geometry", "abstract"]
-    "/usr/share/hemos/wallpapers/${names[index / 3]}-${styles[index % 3]}.jpg"
-}
-
 priv fn apply_wallpaper() -> bool needs { std.sys.Process } {
     let command = std.sys.command("hemos-wallpaper")
     let output: Option<std.sys.Output> = try std.sys.Process.run(command)
     output.is_some()
 }
 
-priv fn media_action(mut s: MediaState, move msg: MediaMsg, mut win: ui.Window) needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
-    let back = msg == .PreviousPage
-    let wallpaper = msg == .SetWallpaper
-    let preset: Option<u64> = match msg { .Preset { index } => .Some(index), _ => .None }
-    let chosen: Option<str> = match msg {
-        .ChooseFile { path } => .Some(path.clone())
-        _ => .None
+/// Renders one page with its longest edge at `side` pixels.
+priv fn pdf_page(file: str, page: u64, side: u64) -> Option<image.Image> needs { std.sys.Process } {
+    let cmd = std.sys.command("pdftoppm")
+    cmd.args = ["-f", "$page", "-l", "$page", "-singlefile", "-scale-to", "$side", "-png", file.clone()]
+    cmd.timeout_ns = 9000000000
+    let out = (try std.sys.run_bytes(cmd, 50331648)).ok()?
+    if out.truncated || out.timed_out { return .None }
+    (try image.decode(out.stdout.view_of(), image.Caps { max_pixels: 16777216 })).ok()
+}
+
+@derive(Copy, Eq)
+priv enum PdfCmd { Open, Previous, Next, First, Last, ZoomIn, ZoomOut, Fit, Sidebar, GoTo }
+
+@derive(Eq)
+priv enum PdfMsg {
+    Do { cmd: PdfCmd }
+    Page { at: u64 }
+    Number { value: str }
+    Pick { msg: PickMsg }
+    Refocus
+}
+
+priv struct PdfState {
+    palette: hemos.ThemePalette
+    file: str = ""
+    page: u64 = 1
+    pages: u64 = 0
+    number: str = "1"
+    /// 1 fits the page to the window's width.
+    zoom: f32 = 1.0
+    sidebar: bool = true
+    w: f32 = 1.0
+    h: f32 = 1.0
+    texture: ui.ImageId = ui.ImageId.none()
+    drawn: str = ""
+    thumbs: Vec<(ui.ImageId, f32)> = []
+    notice: str = ""
+    picker: Picker = Picker {}
+    queue: Vec<PdfMsg> = []
+}
+
+priv fn draw_pdf(s: PdfState, mut v: ui.View<PdfMsg>) {
+    let k = look_of(s.palette)
+    let root = v.style(ui.Style { bg: .Some(k.bg) })
+    let bar = bar_style(mut v, k)
+    let note = ink_style(mut v, k.muted, 12.5, ui.FACE_REGULAR)
+    let loud = ink_style(mut v, k.text, 12.5, ui.FACE_MEDIUM)
+    let open = s.pages > 0
+    let side = open && s.sidebar && s.pages > 1
+    let desk = v.style(ui.Style { bg: .Some(if k.light { ui.Color.over_srgb(k.bg, k.text, 0.07) } else { ui.Color.over_srgb(k.bg, ui.Color.from_rgb(0u32, 1.0), 0.35) }) })
+    let pane = v.style(ui.Style { bg: .Some(k.surface) })
+    let room = v.width() - (if side { 168.0 } else { 0.0 })
+    v.stack("app", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("main", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+            v.row("tools", ui.Box { w: .Fill, h: .Fixed(44.0), gap: 3.0, align: .Center, style: bar }) { mut v =>
+                tool(mut v, k, "open", "folder-open", "Open  Ctrl+O", false, true, .Do { cmd: .Open })
+                tool(mut v, k, "sidebar", "images", "Show pages", side, s.pages > 1, .Do { cmd: .Sidebar })
+                divider(mut v, k, "d1")
+                tool(mut v, k, "previous", "up", "Previous page  Page Up", false, s.page > 1, .Do { cmd: .Previous })
+                tool(mut v, k, "next", "down", "Next page  Page Down", false, s.page < s.pages, .Do { cmd: .Next })
+                if open {
+                    let field = v.style(ui.Style { bg: .Some(k.bg), border: .Some(k.border), border_w: 1.0, radius: 6.0, color: .Some(k.text), caret_ink: .Some(k.accent), font: ui.Font { size_pt: 12.5, align: .Center }, pad: ui.Insets.xy(6.0, 5.0) })
+                    v.field("number", "Page", s.number, ui.FieldSpec { style: field, w: .Fixed(46.0), h: .Fixed(28.0) }, { move value => .Number { value: move value } })
+                    v.on_key(.Enter, ui.Mods {}, .Do { cmd: .GoTo })
+                    v.text("total", "of ${s.pages}", note)
+                }
+                v.space()
+                if open { v.text("name", truncate_label(std.path.file_name(s.file) ?? "", 42), loud) }
+                v.space()
+                tool(mut v, k, "out", "zoom-out", "Zoom out  Ctrl+−", false, open && s.zoom > 0.4, .Do { cmd: .ZoomOut }, .BelowLeft)
+                if open { v.row("percent", ui.Box { w: .Fixed(44.0), h: .Hug, justify: .Center }) { mut v => v.text("value", "${std.f32.round(s.zoom * 100.0).to_u64()}%", note) } }
+                tool(mut v, k, "in", "zoom-in", "Zoom in  Ctrl++", false, open && s.zoom < 3.0, .Do { cmd: .ZoomIn }, .BelowLeft)
+                tool(mut v, k, "fit", "fit", "Fit width  Ctrl+0", open && s.zoom == 1.0, open, .Do { cmd: .Fit }, .BelowLeft)
+            }
+            hairline(mut v, k, "line")
+            v.row("middle", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                if side { draw_pdf_pages(s, k, pane, mut v) }
+                if !open {
+                    v.col("nothing", ui.Box { w: .Fill, h: .Fill, gap: 8.0, align: .Center, justify: .Center }) { mut v =>
+                        icon(mut v, "art", "book", 52.0, ui.Color.over_srgb(k.bg, k.muted, 0.6))
+                        let title = ink_style(mut v, k.text, 16.0, ui.FACE_SEMIBOLD)
+                        v.text("title", if s.notice.is_empty() { "No document open" } else { s.notice }, title)
+                        v.text("detail", "Open a PDF to read it here", note)
+                        v.spacer("gap", .Fill, .Fixed(6.0))
+                        push(mut v, k, "open", "folder-open", "Open a PDF", .Primary, .Do { cmd: .Open })
+                    }
+                } else {
+                    let pw = std.f32.max(80.0, std.f32.min(1000.0, room - 56.0)) * s.zoom
+                    let edge = std.f32.max(20.0, (room - pw) * 0.5)
+                    let sheet = v.style(ui.Style { pad: ui.Insets { left: edge, top: 20.0, right: 20.0, bottom: 28.0 } })
+                    let paper = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)), radius: 2.0, shadow_blur: 18.0, shadow_dy: 4.0, shadow_alpha: 0.35 })
+                    // A new key per page starts each page at its top.
+                    v.scroll("page-${s.page}", ui.Box { w: .Fill, h: .Fill, style: desk }) { mut v =>
+                        v.col("sheet", ui.Box { w: .Fill, style: sheet }) { mut v => v.image_styled("image", ui.Size { w: pw, h: pw * s.h / s.w }, s.texture, paper) }
+                    }
+                }
+            }
+        }
+        if s.picker.open { draw_picker(s.picker, k, mut v, { move msg => PdfMsg.Pick { msg: move msg } }) }
     }
+    if s.picker.open { return }
+    ctrl_key(mut v, 111u32, false, .Do { cmd: .Open })
+    ctrl_key(mut v, 48u32, false, .Do { cmd: .Fit })
+    ctrl_key(mut v, 45u32, false, .Do { cmd: .ZoomOut })
+    ctrl_key(mut v, 61u32, false, .Do { cmd: .ZoomIn })
+    let keys: [(ui.KeyIn, PdfCmd); 6] = [(.PageUp, .Previous), (.PageDown, .Next), (.Left, .Previous), (.Right, .Next), (.Home, .First), (.End, .Last)]
+    for (key, cmd) in keys { v.key(key, ui.Mods {}, .Do { cmd }) }
+}
+
+priv fn draw_pdf_pages(s: PdfState, k: Look, pane: ui.StyleId, mut v: ui.View<PdfMsg>) {
+    let edge = v.style(ui.Style { bg: .Some(k.border) })
+    let list = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+    v.scroll("pages", ui.Box { w: .Fixed(167.0), h: .Fill, style: pane }) { mut v =>
+        v.col("list", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: list }) { mut v =>
+            for i in 0..s.pages {
+                let active = i + 1 == s.page
+                let id = v.scope_id().child("page-$i")
+                let card = v.style(ui.Style {
+                    bg: .Some(if active { ui.Color.over_srgb(k.surface, k.accent, 0.2) } else { ui.Color.clear() }), hover_bg: .Some(k.hover)
+                    border: .Some(if active { k.accent } else { ui.Color.clear() }), border_w: 1.5, radius: 8.0, pad: ui.Insets.all(7.0), focus_for: id
+                })
+                let label = ink_style(mut v, if active { k.text } else { k.muted }, 11.5, ui.FACE_MEDIUM)
+                v.col("page-$i", ui.Box { w: .Fill, h: .Hug, gap: 5.0, align: .Center, style: card }) { mut v =>
+                    v.on_click(.Page { at: i + 1 })
+                    v.describe_label("Page ${i + 1}")
+                    if i < s.thumbs.len() && !s.thumbs[i].0.is_none() { v.image("image", ui.Size { w: 104.0, h: std.f32.min(190.0, 104.0 * s.thumbs[i].1) }, s.thumbs[i].0) }
+                    else {
+                        let blank = v.style(ui.Style { bg: .Some(k.raised), radius: 3.0 })
+                        v.col("blank", ui.Box { w: .Fixed(104.0), h: .Fixed(134.0), style: blank }) { mut v => v.decorative() }
+                    }
+                    v.text("label", "${i + 1}", label)
+                }
+            }
+        }
+    }
+    v.col("pages-edge", ui.Box { w: .Fixed(1.0), h: .Fill, style: edge }) { mut v => v.decorative() }
+}
+
+priv fn pdf_on(mut s: PdfState, move msg: PdfMsg, mut win: ui.Window) needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    let want = s.page
     match move msg {
-        .Browse { directory } => {
-            let dir = if directory.is_empty() { std.sys.Env.var("HOME") ?? "/" } else { directory.clone() }
-            s.directory = dir
-            let .Some(entries) = (try std.sys.Fs.list(s.directory)).ok() else {
-                s.choices.clear()
-                s.notice = "Cannot open folder"
-                return
-            }
-            s.notice = ""
-            s.choices = entries.filter { entry =>
-                let name = std.text.ascii_lower_str(entry.name)
-                !name.starts_with(".") && (entry.kind == .Dir ||
-                    if s.pdf { name.ends_with(".pdf") }
-                    else { name.ends_with(".png") || name.ends_with(".jpg") || name.ends_with(".jpeg") ||
-                        name.ends_with(".bmp") || name.ends_with(".gif") || name.ends_with(".webp") })
-            }
-            std.sort.sort_by_key(mut s.choices.items.slice_mut(0, s.choices.len())) { entry =>
-                let priority = if entry.kind == .Dir { "0" } else { "1" }
-                "$priority${std.text.ascii_lower_str(entry.name)}"
-            }
-            return
+        .Refocus => {}
+        .Number { value } => { s.number = move value; return }
+        .Page { at } => want = at
+        .Pick { msg } => { if picker_on(mut s.picker, move msg) is .Some(path) { open_pdf(mut s, path, mut win) }; return }
+        .Do { cmd } => match cmd {
+            .Open => { picker_show(mut s.picker, .Pdf, false, "Open a PDF", s.file, ""); return }
+            .Previous => want = if s.page > 1 { s.page - 1 } else { 1 }
+            .Next => want = s.page + 1
+            .First => want = 1
+            .Last => want = s.pages
+            .GoTo => want = std.num.parse_u64(s.number.trim()) ?? s.page
+            .ZoomIn => s.zoom = std.f32.min(3.0, s.zoom + 0.2)
+            .ZoomOut => s.zoom = std.f32.max(0.4, s.zoom - 0.2)
+            .Fit => s.zoom = 1.0
+            .Sidebar => s.sidebar = !s.sidebar
         }
-        .CancelBrowse => { s.directory = ""; s.notice = ""; return }
-        .Open | .Preset { .. } | .ChooseFile { .. } => {
-            if chosen is .Some(path) { s.path = path }
-            if preset is .Some(i) { s.path = wallpaper_preset(i) }
-            let input = s.path.trim()
-            if input.is_empty() { return }
-            let path = if input.starts_with("/") { input } else { std.path.join(std.sys.Env.var("PWD") ?? "/", input) }
-            let pages = if s.pdf { pdf_pages(path) } else { 1 }
-            let decoded: Option<image.Image> = if !s.pdf { read_image(path) } else if pages > 0 { pdf_page(path, 1) } else { .None }
-            if decoded is .Some(p) {
-                s.pixels = .Some(p)
-                s.opened = path
-                s.directory = ""
-                s.pages = pages
-                s.page = 1
-                s.notice = ""
-            } else { s.notice = if s.pdf { "Cannot read or render this PDF" } else { "Cannot decode this image" }; return }
-        }
-        .PreviousPage | .NextPage => {
-            let page = if back { if s.page > 1 { s.page - 1 } else { 1 } } else { std.num.min(s.page + 1, s.pages) }
-            if page == s.page { return }
-            let .Some(p) = pdf_page(s.opened, page) else { s.notice = "Could not render page"; return }
-            s.page = page
-            s.pixels = .Some(p)
-            s.notice = ""
-        }
-        .Compress => {
-            let destination = "${s.opened}.compressed.png"
-            if (std.sys.Fs.exists(destination) ?? false) { s.notice = "Compressed copy already exists"; return }
-            if (try std.sys.Fs.copy_file(s.opened, destination)).is_err() { s.notice = "Could not create copy"; return }
-            let command = std.sys.command("optipng")
-            command.args = ["-quiet", "-o2", "-preserve", destination.clone()]
-            let result: Option<std.sys.Output> = try std.sys.Process.run(command)
-            if result.is_none() {
-                let _ = (try std.sys.Fs.remove(destination)).ok()
-                s.notice = "Could not compress image"
-            } else { s.notice = "Saved lossless copy: $destination" }
-            return
-        }
-        .Rotate => { if s.pixels is .Some(p) { s.pixels = .Some(rotate_right(p)) } }
-        .Grayscale => { if s.pixels is .Some(p) { s.pixels = .Some(gray_image(p)) } }
-        .SaveCopy | .SetWallpaper => {
-            let .Some(p) = s.pixels else { return }
-            let .Some(png) = (try image.png_encode(p)).ok() else { s.notice = "Could not encode PNG"; return }
-            let path = if wallpaper { wallpaper_path() } else { "${s.opened}.edited.png" }
-            if !wallpaper && (std.sys.Fs.exists(path) ?? false) { s.notice = "The edited copy already exists"; return }
-            if (try std.sys.Fs.write_atomic(path, png.view_of())).is_err() { s.notice = "Could not write image"; return }
-            s.notice = if !wallpaper { "Saved $path" }
-                else if apply_wallpaper() { "Wallpaper applied" } else { "Wallpaper saved for the next login" }
-            return
-        }
-        _ => return
     }
-    if s.pixels is .Some(p) {
-        let old = s.texture
-        let next = win.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64())
-        if next.is_none() { s.notice = "Could not upload image to the display"; return }
-        s.texture = next
-        if !old.is_none() { win.release_image(old) }
+    if s.pages > 0 {
+        s.page = std.num.clamp(want, 1, s.pages)
+        s.number = "${s.page}"
     }
 }
 
-priv fn run_media(pdf: bool, path: str, gallery: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
-    let title = if pdf { "hemOS PDF Viewer" } else if gallery { "hemOS Wallpapers" } else { "hemOS Images" }
-    let win = ui.Window.open(880.0, 620.0, title, .Dark, .Standard)
+priv fn open_pdf(mut s: PdfState, path: str, mut win: ui.Window) needs { std.sys.Process, ui.WindowHost } {
+    let pages = pdf_pages(path)
+    if pages == 0 { s.notice = "Can't open ${std.path.file_name(path) ?? path.clone()}"; return }
+    for (id, _) in s.thumbs { win.release_image(id) }
+    s.thumbs.clear()
+    s.file = path.clone()
+    s.pages = pages
+    s.page = 1
+    s.number = "1"
+    s.zoom = 1.0
+    s.notice = ""
+}
+
+/// Renders the open page when it or its sharpness changed.
+priv fn show_pdf_page(mut s: PdfState, mut win: ui.Window) needs { std.sys.Process, ui.WindowHost } {
+    if s.pages == 0 { return }
+    let side: u64 = if s.zoom > 1.9 { 3600 } else if s.zoom > 1.1 { 2600 } else { 1700 }
+    let want = "${s.file}#${s.page}#$side"
+    if want == s.drawn { return }
+    s.drawn = want
+    let .Some(p) = pdf_page(s.file, s.page, side) else { s.notice = "This page can't be shown"; return }
+    let id = win.replace_image(s.texture, p.pixels.view_of(), p.w.to_u64(), p.h.to_u64())
+    if !id.is_none() { s.texture = id; s.w = p.w.to_f32(); s.h = p.h.to_f32() }
+}
+
+priv fn load_pdf_thumb(mut s: PdfState, mut win: ui.Window) -> bool needs { std.sys.Process, ui.WindowHost } {
+    if s.pages < 2 || !s.sidebar || s.thumbs.len() >= std.num.min(s.pages, 200) { return false }
+    let entry: (ui.ImageId, f32) = (ui.ImageId.none(), 1.3)
+    if pdf_page(s.file, s.thumbs.len() + 1, 280) is .Some(p) {
+        entry = (win.upload_image(p.pixels.view_of(), p.w.to_u64(), p.h.to_u64()), p.h.to_f32() / p.w.to_f32())
+    }
+    s.thumbs.push(entry)
+    true
+}
+
+priv fn run_pdf(path: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    let palette = read_native_palette()
+    let win = ui.Window.open(960.0, 760.0, "hemOS PDF Viewer", if look_of(palette).light { .Light } else { .Dark }, .Standard)
     if !win.is_open() { return 2u8 }
     defer win.close()
-    let state = MediaState { palette: read_native_palette(),  pdf, gallery, path: path.clone() }
-    if gallery { media_action(mut state, .Preset { index: 0 }, mut win) }
-    else if !path.is_empty() { media_action(mut state, .Open, mut win) }
-    let scene = ui.Scene.open<MediaMsg>(512, 880.0, 620.0)
+    let state = PdfState { palette }
+    if !path.is_empty() { open_pdf(mut state, path, mut win) }
+    let scene = ui.Scene.open<PdfMsg>(2048, 960.0, 760.0)
     let text = ui.OutlineText {}
-    let evs = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let events = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    show_pdf_page(mut state, mut win)
+    let more = true
+    let moving = false
     while !scene.quit {
-        let frame = scene.step_host_with(state, mut win, draw_media)
-        if !(frame is ui.engine.FrameKind.Idle) || win.has_pending_submit() {
-            let _ = win.present(mut scene, frame, false)
-        }
-        let alive = win.poll_inputs_with(1000, mut evs.items.slice_mut(0, 64), mut scene, mut state, text, draw_media,
+        let frame = scene.step_host_with(state, mut win, draw_pdf)
+        show_frame(mut win, mut scene, frame, mut moving)
+        let alive = win.poll_inputs_with(if more { 1 } else { 1000 }, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_pdf,
             { mut s, move msg, move cmds =>
                 let c = move cmds
-                match move msg {
-                    .Quit => c.quit()
-                    .Path { value } => s.path = move value
-                    other => s.pending = .Some(other)
-                }
+                if msg is .Refocus { c.focus(ui.key("app").child("sheet").child("card").child("foot").child("name")) }
+                else { let _ = try s.queue.insert(0, move msg) }
                 c
             })
         if !alive { break }
-        if std.mem.take(mut state.pending) is .Some(action) {
-            media_action(mut state, move action, mut win)
+        let changed = !state.queue.is_empty()
+        while (try state.queue.pop()).ok() is .Some(next) { pdf_on(mut state, move next, mut win) }
+        if changed {
+            show_pdf_page(mut state, mut win)
+            if state.picker.open { scene.later.push(ui.engine.Later<PdfMsg> { due_ns: 0, msg: .Refocus }) }
+            scene.invalidate()
+        }
+        more = load_pdf_thumb(mut state, mut win)
+        if more { scene.invalidate() }
+    }
+    0u8
+}
+
+// Wallpapers
+
+@derive(Eq)
+priv enum WallMsg { Choose { at: u64 }, Browse, Default, Pick { msg: PickMsg }, Refocus, Quit }
+
+priv struct Wall { theme: str, name: str, path: str, texture: ui.ImageId = ui.ImageId.none(), loaded: bool = false }
+
+priv struct WallState {
+    palette: hemos.ThemePalette
+    walls: Vec<Wall> = []
+    current: str = ""
+    notice: str = ""
+    picker: Picker = Picker {}
+    queue: Vec<WallMsg> = []
+}
+
+priv fn wallpaper_list() -> Vec<Wall> {
+    let all: [(str, str); 7] = [("Obsidian", "obsidian"), ("Dusk", "dusk"), ("Paper", "paper"), ("Nord", "nord"), ("GitHub Dark", "github-dark"), ("Catppuccin", "catppuccin"), ("Tokyo Night", "tokyo-night")]
+    let out: Vec<Wall> = []
+    for (title, slug) in all {
+        let styles: Vec<str> = if slug == "obsidian" || slug == "dusk" || slug == "paper" || slug == "nord" { ["serene", "geometry", "abstract"] }
+            else { ["default"] }
+        for style in styles {
+            let label = match style { "default" => "Classic", "serene" => "Serene", "geometry" => "Geometry", _ => "Abstract" }
+            out.push(Wall { theme: title.clone(), name: label.clone(), path: "/usr/share/hemos/wallpapers/$slug-$style.${if style == "default" { "png" } else { "jpg" }}" })
+        }
+    }
+    out
+}
+
+priv fn draw_walls(s: WallState, mut v: ui.View<WallMsg>) {
+    let k = look_of(s.palette)
+    let root = v.style(ui.Style { bg: .Some(k.bg) })
+    let head = v.style(ui.Style { pad: ui.Insets { left: 24.0, top: 20.0, right: 20.0, bottom: 14.0 } })
+    let title = ink_style(mut v, k.text, 20.0, ui.FACE_SEMIBOLD)
+    let note = ink_style(mut v, k.muted, 12.5, ui.FACE_REGULAR)
+    let name = ink_style(mut v, k.text, 12.5, ui.FACE_MEDIUM)
+    let body = v.style(ui.Style { pad: ui.Insets { left: 24.0, top: 2.0, right: 24.0, bottom: 24.0 } })
+    let cols = std.num.max(((v.width() - 48.0) / 220.0).to_u64(), 1)
+    let tracks: Vec<ui.GridTrack> = Vec.filled(cols, ui.GridTrack.Fr { n: 1.0 })
+    let card_w = (v.width() - 48.0 - 16.0 * (cols - 1).to_f32()) / cols.to_f32()
+    v.stack("app", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("main", ui.Box { w: .Fill, h: .Fill, style: root }) { mut v =>
+            v.row("head", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0, style: head }) { mut v =>
+                v.col("titles", ui.Box { w: .Hug, h: .Hug, gap: 3.0 }) { mut v =>
+                    v.text("title", "Wallpapers", title)
+                    v.text("notice", if s.notice.is_empty() { "Click one to use it with this theme" } else { s.notice }, note)
+                }
+                v.space()
+                push(mut v, k, "default", "refresh", "Theme default", .Plain, .Default)
+                push(mut v, k, "browse", "folder-open", "Use my own picture", .Primary, .Browse)
+            }
+            v.scroll("gallery", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("body", ui.Box { w: .Fill, style: body }) { mut v =>
+                    v.grid("walls", ui.Box { w: .Fill, gap: 16.0 }, tracks.view_of()) { mut v =>
+                        for i in 0..s.walls.len() {
+                            let w = s.walls[i]
+                            let active = s.current == w.path
+                            let id = v.scope_id().child("wall-$i")
+                            let card = v.style(ui.Style {
+                                border: .Some(if active { k.accent } else { k.border }), hover_bg: .Some(k.hover), bg: .Some(k.surface)
+                                border_w: if active { 2.0 } else { 1.0 }, radius: 10.0, pad: ui.Insets.all(6.0), focus_for: id
+                            })
+                            let round = v.style(ui.Style { radius: 6.0, bg: .Some(k.raised) })
+                            let iw = card_w - 12.0
+                            v.col("wall-$i", ui.Box { w: .Fill, h: .Fixed(iw * 0.5625 + 42.0), gap: 8.0, style: card }) { mut v =>
+                                v.on_click(.Choose { at: i })
+                                v.describe_label("${w.theme} ${w.name}")
+                                if !w.texture.is_none() { v.image_styled("image", ui.Size { w: iw, h: iw * 0.5625 }, w.texture, round) }
+                                else { v.col("blank", ui.Box { w: .Fixed(iw), h: .Fixed(iw * 0.5625), style: round }) { mut v => v.decorative() } }
+                                v.row("label", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                                    v.spacer("in", .Fixed(2.0), .Fixed(1.0))
+                                    v.text("theme", w.theme, name)
+                                    v.text("name", w.name, note)
+                                    v.space()
+                                    if active { icon(mut v, "check", "check", 15.0, k.accent) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if s.picker.open { draw_picker(s.picker, k, mut v, { move msg => WallMsg.Pick { msg: move msg } }) }
+    }
+    if !s.picker.open { v.key(.Escape, ui.Mods {}, .Quit) }
+}
+
+/// Saves a picture as this theme's wallpaper and shows it.
+priv fn use_wallpaper(mut s: WallState, path: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let .Some(p) = read_picture(path) else { s.notice = "That picture can't be opened"; return }
+    let .Some(png) = (try image.png_encode(shrunk(p, 3840u32))).ok() else { s.notice = "That picture can't be used"; return }
+    let target = wallpaper_path()
+    let _ = try std.sys.Fs.make_dir_all(std.path.parent(target) ?? "/")
+    if (try std.sys.Fs.write_atomic(target, png.view_of())).is_err() { s.notice = "Couldn't save the wallpaper"; return }
+    s.current = path.clone()
+    s.notice = if apply_wallpaper() { "Wallpaper set" } else { "Wallpaper set for your next login" }
+}
+
+priv fn walls_on(mut s: WallState, move msg: WallMsg) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    match move msg {
+        .Choose { at } => use_wallpaper(mut s, s.walls[at].path.clone())
+        .Browse => picker_show(mut s.picker, .Images, false, "Choose a picture", "", "")
+        .Default => {
+            let theme = read_txt(std.path.join(std.sys.Env.var("HOME") ?? "/tmp", ".config/hemos/theme")).trim()
+            let ok = remove_wallpaper(wallpaper_path()) && ((theme != "obsidian" && !theme.is_empty()) || remove_wallpaper(legacy_wallpaper_path()))
+            s.current = ""
+            s.notice = if !ok { "Couldn't remove your wallpaper" } else if apply_wallpaper() { "Back to the theme's own wallpaper" } else { "Default wallpaper set for your next login" }
+        }
+        .Pick { msg } => if picker_on(mut s.picker, move msg) is .Some(path) { use_wallpaper(mut s, path) }
+        _ => {}
+    }
+}
+
+priv fn run_wallpapers() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+    let palette = read_native_palette()
+    let win = ui.Window.open(940.0, 660.0, "hemOS Wallpapers", if look_of(palette).light { .Light } else { .Dark }, .Standard)
+    if !win.is_open() { return 2u8 }
+    defer win.close()
+    let state = WallState { palette, walls: wallpaper_list() }
+    let scene = ui.Scene.open<WallMsg>(2048, 940.0, 660.0)
+    let text = ui.OutlineText {}
+    let events = Vec.filled(64, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let loading: u64 = 0
+    let moving = false
+    while !scene.quit {
+        let frame = scene.step_host_with(state, mut win, draw_walls)
+        show_frame(mut win, mut scene, frame, mut moving)
+        let alive = win.poll_inputs_with(if loading < state.walls.len() { 1 } else { 1000 }, mut events.items.slice_mut(0, 64), mut scene, mut state, text, draw_walls,
+            { mut s, move msg, move cmds =>
+                let c = move cmds
+                if msg is .Quit { c.quit() }
+                else if msg is .Refocus { c.focus(ui.key("app").child("sheet").child("card").child("foot").child("name")) }
+                else { let _ = try s.queue.insert(0, move msg) }
+                c
+            })
+        if !alive { break }
+        let changed = !state.queue.is_empty()
+        while (try state.queue.pop()).ok() is .Some(next) { walls_on(mut state, move next) }
+        if changed {
+            if state.picker.open { scene.later.push(ui.engine.Later<WallMsg> { due_ns: 0, msg: .Refocus }) }
+            scene.invalidate()
+        }
+        if loading < state.walls.len() {
+            if read_thumbnail(state.walls[loading].path, 640u32) is .Some(p) {
+                let t = cover(p, 560u32, 315u32)
+                state.walls[loading].texture = win.upload_image(t.pixels.view_of(), 560, 315)
+            }
+            loading += 1
             scene.invalidate()
         }
     }
     0u8
 }
 
+// Screenshot popup
+
 @derive(Copy, Eq)
-priv enum ScreenshotNoticeMsg { Open, Dismiss }
+priv enum ScreenshotNoticeMsg { Open, Folder, Dismiss }
 
 priv struct ScreenshotNotice {
     file: str
@@ -349,26 +441,38 @@ priv struct ScreenshotNotice {
 }
 
 priv fn draw_screenshot_notice(s: ScreenshotNotice, mut v: ui.View<ScreenshotNoticeMsg>) {
-    let surface = desk_surface(mut v, s.palette)
-    let button = desk_button(mut v, s.palette)
-    v.col("notice", ui.Box { style: surface, w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
-        let status = if s.file.is_empty() { "Screenshot failed" }
-            else if s.copied { "Screenshot saved and copied" }
-            else { "Screenshot saved. Clipboard unavailable." }
-        v.text("status", status, button)
-        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
-            if !s.file.is_empty() { v.button_styled("open", "Open image viewer and editor", button, .Open) }
-            v.button_styled("dismiss", "Dismiss", button, .Dismiss)
+    let k = look_of(s.palette)
+    let failed = s.file.is_empty()
+    let root = v.style(ui.Style { bg: .Some(k.surface), pad: ui.Insets.all(18.0) })
+    let title = ink_style(mut v, k.text, 15.0, ui.FACE_SEMIBOLD)
+    let note = ink_style(mut v, k.muted, 12.5, ui.FACE_REGULAR)
+    let tint = if failed { k.amber } else { k.green }
+    let badge = v.style(ui.Style { bg: .Some(ui.Color.over_srgb(k.surface, tint, 0.18)), radius: 10.0, pad: ui.Insets.all(10.0) })
+    v.col("notice", ui.Box { w: .Fill, h: .Fill, gap: 16.0, style: root }) { mut v =>
+        v.row("message", ui.Box { w: .Fill, h: .Hug, gap: 13.0, align: .Center }) { mut v =>
+            v.stack("badge", ui.Box { w: .Fixed(40.0), h: .Fixed(40.0), style: badge }) { mut v => icon(mut v, "icon", if failed { "warning" } else { "check" }, 20.0, tint) }
+            v.col("words", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                v.text("title", if failed { "Screenshot failed" } else if s.copied { "Screenshot saved and copied" } else { "Screenshot saved" }, title)
+                v.text("file", if failed { "The screen couldn't be captured. Try again." } else { truncate_label(std.path.file_name(s.file) ?? "", 44) }, note)
+            }
+        }
+        v.row("actions", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            v.space()
+            if !failed { push(mut v, k, "folder", "folder", "Show in Files", .Plain, .Folder) }
+            push(mut v, k, "dismiss", "", "Close", .Plain, .Dismiss)
+            if !failed { push(mut v, k, "open", "pen", "Edit", .Primary, .Open) }
         }
     }
     v.key(.Escape, ui.Mods {}, .Dismiss)
+    v.key(.Enter, ui.Mods {}, if failed { .Dismiss } else { .Open })
 }
 
 priv fn run_screenshot_notice(file: str, copied: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
     let state = ScreenshotNotice { file: file.clone(), copied, palette: read_native_palette() }
-    ui.app.run("hemOS Screenshot", 420.0, 128.0, move state, draw_screenshot_notice,
+    ui.app.run("hemOS Screenshot", 430.0, 132.0, move state, draw_screenshot_notice,
         { mut s, move msg, mut cmds =>
             if msg == .Open && !s.file.is_empty() { open_document("image", s.file) }
+            if msg == .Folder { open_document("files", std.path.parent(s.file) ?? "/") }
             cmds.quit()
         })
 }

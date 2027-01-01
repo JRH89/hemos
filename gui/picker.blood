@@ -145,7 +145,6 @@ priv fn draw_picker<Msg>(s: Picker, k: Look, mut v: ui.View<Msg>, wrap: |move Pi
     let title = ink_style(mut v, k.text, 14.5, ui.FACE_SEMIBOLD)
     let face = ink_style(mut v, k.text, 13.0, ui.FACE_REGULAR)
     let note = ink_style(mut v, if s.replace { k.amber } else { k.muted }, 12.0, ui.FACE_REGULAR)
-    let field = field_style(mut v, k)
     open_sheet(mut v, k, 720.0, 500.0) { mut v =>
         v.row("head", ui.Box { w: .Fill, h: .Fixed(48.0), align: .Center, gap: 10.0, style: bar }) { mut v =>
             v.text("title", s.title, title)
@@ -190,6 +189,7 @@ priv fn draw_picker<Msg>(s: Picker, k: Look, mut v: ui.View<Msg>, wrap: |move Pi
             v.row("note", ui.Box { w: .Fill, h: .Fixed(28.0), align: .End, style: bar }) { mut v => v.text("notice", s.notice, note) }
         }
         v.row("foot", ui.Box { w: .Fill, h: .Fixed(56.0), align: .Center, gap: 8.0, style: bar }) { mut v =>
+            let field = field_style(mut v, k, s.name)
             v.field("name", if s.saving { "File name" } else { "Name or full path" }, s.name, ui.FieldSpec { style: field, h: .Fixed(32.0) }, { move value => wrap(.Name { value: move value }) })
             v.on_key(.Enter, ui.Mods {}, wrap(.Accept))
             push(mut v, k, "cancel", "", "Cancel", .Plain, wrap(.Cancel))
