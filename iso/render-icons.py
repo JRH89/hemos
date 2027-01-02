@@ -43,9 +43,9 @@ def icon(name, top, bottom, artwork):
 
 tile = rect(2, 2, 36, 36, 10, paint)
 panel = rect(1, 4, 38, 32, 7, paint)
-icon("logo", "ff4766", "df113e",
-     path("M20 1C16 9 6 17 6 25a14 14 0 0 0 28 0C34 17 24 9 20 1", paint)
-     + rect(10, 18, 20, 14, 3, ink) + line("M14 22l4 3-4 3M21 28h5", "#64ffbf", 2.4))
+icon("logo", "b3123d", "b3123d", '<g transform="translate(-1 -1) scale(.42)">'
+     + '<path d="M10 5L37 33H63L90 5V95H66V76H34V95H10Z" fill="#b3123d" stroke="#b3123d" stroke-width="3" stroke-linejoin="round"/>'
+     + path("M22 41L44 52Q43 63 34 62Q24 60 22 41ZM78 41L56 52Q57 63 66 62Q76 60 78 41Z", white) + "</g>")
 icon("files", "ffdb73", "ff9f14",
      path("M1 32V9Q1 5 5 5H15L20 10H35Q39 10 39 14V32Z", "#ee8211")
      + rect(4, 12, 32, 14, 2, "#fff6d9") + rect(1, 15, 38, 21, 4, paint))

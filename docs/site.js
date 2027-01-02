@@ -532,8 +532,8 @@ new ResizeObserver(render).observe(desk);
 
 /* ---------- Film ---------- */
 const video = $('video');
-for (const [s, name] of [[0, 'Welcome'], [4, 'Launcher'], [9, 'Files'], [17, 'Image editor'], [31, 'Text editor'], [39, 'Tiling'], [44, 'Themes'], [56, 'Setup']])
-  $('#chapters').append(make('button', { type: 'button', onclick() { video.currentTime = s; video.play().catch(() => video.focus()); } }, make('time', { textContent: '0:' + String(s).padStart(2, '0') }), name));
+for (const [s, name] of [[0, 'Intro'], [10, 'What it is'], [27, 'Launcher'], [32, 'Files'], [40, 'Image editor'], [55, 'Text editor'], [62, 'Tiling'], [67, 'Themes'], [79, 'Setup']])
+  $('#chapters').append(make('button', { type: 'button', onclick() { video.currentTime = s; video.play().catch(() => video.focus()); } }, make('time', { textContent: Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') }), name));
 
 /* ---------- Keyboard ---------- */
 const binds = [

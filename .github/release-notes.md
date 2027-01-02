@@ -1,10 +1,7 @@
-## New in 0.7.3
+## New in 0.7.4
 
-- Open apps change color as soon as you pick a theme. Terminals pick it up when you open a new one.
-- The launcher puts the best match first, so typing "text" opens Text Editor.
-- Esc closes the right-click menu in Files and the dialogs in the apps.
-- The disk image includes the Inter font, so every app looks the way it was designed.
-- There is a new one-minute film of the desktop, also in your Videos folder.
+- hemOS has a new logo: a crimson H with ears and white eyes. It's on the top bar, the website and the docs.
+- There is a new film with a 3D intro and sound. It's on the website and in the Videos folder of new accounts.
 
 ## Download the desktop
 

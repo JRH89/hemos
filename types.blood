@@ -1,6 +1,6 @@
 namespace hemos
 
-pub const VERSION: str = "0.7.3"
+pub const VERSION: str = "0.7.4"
 pub const PAGE_SIZE: u64 = 4096
 pub const TOTAL_PAGES: u64 = 256
 

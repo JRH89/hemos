@@ -14,11 +14,12 @@
   <meta property="og:image:height" content="640" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://jrh89.github.io/hemos/assets/social-preview.png" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-60 -75 120 150'%3E%3Cpath d='M0 -68 C18 -36 50 -4 50 24 A50 50 0 1 1 -50 24 C-50 -4 -18 -36 0 -68 Z' fill='%23e11d48'/%3E%3Crect x='-24' y='6' width='48' height='34' rx='6' fill='%2309090b' stroke='%23fda4af' stroke-width='4'/%3E%3Cpath d='M-13 18 L-5 24 L-13 30 M2 30 L14 30' stroke='%2334d399' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E" />
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
+    @font-face { font-family: 'Bricolage Grotesque'; src: url(assets/fonts/bricolage-grotesque-latin-800-normal.woff2) format('woff2'); font-weight: 800; font-display: swap; }
     :root {
       --bg: #070709;
       --bg-elev: #0e0e13;
@@ -326,9 +327,8 @@
       gap: 12px;
       text-decoration: none;
       color: var(--white);
-      font-weight: 900;
-      font-size: 22px;
-      letter-spacing: -0.8px;
+      font: 800 24px 'Bricolage Grotesque', sans-serif;
+      letter-spacing: -0.04em;
     }
     .brand-icon {
       width: 34px;
@@ -816,11 +816,7 @@
     <div class="nav-inner">
       <a class="brand" href="./">
         <span class="brand-icon">
-          <svg width="20" height="20" viewBox="-60 -75 120 150">
-            <path d="M0 -68 C18 -36 50 -4 50 24 A50 50 0 1 1 -50 24 C-50 -4 -18 -36 0 -68 Z" fill="#e11d48"/>
-            <rect x="-24" y="6" width="48" height="34" rx="6" fill="#09090b" stroke="#fda4af" stroke-width="4"/>
-            <path d="M-13 18 L-5 24 L-13 30 M2 30 L14 30" stroke="#34d399" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-          </svg>
+          <svg width="22" height="24" viewBox="8 3 84 94" aria-hidden="true"><path d="M10 5L37 33H63L90 5V95H66V76H34V95H10Z" fill="#b3123d" stroke="#b3123d" stroke-width="3" stroke-linejoin="round"/><path d="M22 41L44 52Q43 63 34 62Q24 60 22 41ZM78 41L56 52Q57 63 66 62Q76 60 78 41Z" fill="#fff"/></svg>
         </span>
         hemOS
       </a>
@@ -847,7 +843,7 @@
 
       <div class="eyebrow">EXPERIMENTAL KERNEL · BROWSER SIMULATION</div>
       <h1>hemOS <span class="grad-crimson">Kernel Lab</span></h1>
-      <p class="hero-sub">Experiment with capabilities in a JavaScript model of the early kernel. The <a href="./">hemOS desktop</a> uses Linux. Commands here stay in your browser.</p>
+      <p class="hero-sub">Experiment with capabilities in a JavaScript model of the early kernel. The <a href="./" style="color:#fda4af">hemOS desktop</a> uses Linux. Commands here stay in your browser.</p>
       <!-- INTERACTIVE LIVE HEMOS KERNEL SHELL SIMULATOR -->
       <div class="sim-shell" id="simulator">
         <div class="term-bar">

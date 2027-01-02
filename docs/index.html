@@ -14,7 +14,7 @@
   <meta property="og:image:height" content="640" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:image" content="https://jrh89.github.io/hemos/assets/social-preview.png" />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-75 -75 150 150'%3E%3Cpath d='M0-68C18-36 50-4 50 24A50 50 0 1 1-50 24C-50-4-18-36 0-68Z' fill='%23f43f63'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
   <link rel="preload" href="assets/fonts/jetbrains-mono-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <script>
     try {
@@ -26,12 +26,12 @@
   <script src="site.js" defer></script>
 </head>
 <body>
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="drop" viewBox="-52 -70 104 146"><path d="M0-68C18-36 50-4 50 24A50 50 0 1 1-50 24C-50-4-18-36 0-68Z" fill="#f43f63"/><rect x="-30" y="2" width="60" height="42" rx="8" fill="#09090b"/><path d="M-17 15L-7 23L-17 31M2 31H17" stroke="#64ffbf" stroke-width="6" stroke-linecap="round" fill="none"/></symbol></svg>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="mark" viewBox="8 3 84 94"><path d="M10 5L37 33H63L90 5V95H66V76H34V95H10Z" fill="#b3123d" stroke="#b3123d" stroke-width="3" stroke-linejoin="round"/><path d="M22 41L44 52Q43 63 34 62Q24 60 22 41ZM78 41L56 52Q57 63 66 62Q76 60 78 41Z" fill="#fff"/></symbol></svg>
 
   <section class="hero" id="top">
     <div class="walls" aria-hidden="true"></div>
     <nav aria-label="Main">
-      <a class="brand" href="./"><svg width="24" height="34" aria-hidden="true"><use href="#drop"/></svg>hemOS</a>
+      <a class="brand" href="./"><svg width="26" height="29" aria-hidden="true"><use href="#mark"/></svg>hemOS</a>
       <a href="#themes">Themes</a><a href="#demo-video">Film</a><a href="#keys">Keys</a><a href="desktop.html">Guide</a>
       <a href="https://github.com/JRH89/hemos">GitHub</a>
     </nav>
@@ -43,7 +43,7 @@
     </div>
     <div class="desk" id="desk" tabindex="0" role="group" aria-label="Interactive hemOS desktop. Enter opens a terminal, E opens Files, T changes the theme, Q closes a window, Escape leaves."></div>
     <div class="bar" aria-label="hemOS bar">
-      <div><button id="logo" type="button" aria-label="Open launcher"><svg width="14" height="20" aria-hidden="true"><use href="#drop"/></svg></button><span id="spaces"></span></div>
+      <div><button id="logo" type="button" aria-label="Open launcher"><svg width="18" height="20" aria-hidden="true"><use href="#mark"/></svg></button><span id="spaces"></span></div>
       <time id="clock"></time>
       <div><span id="hint">Click the desktop to use your keyboard</span><span id="tray" aria-hidden="true"></span><button id="tname" type="button" aria-label="Next theme"></button></div>
     </div>
@@ -73,10 +73,10 @@
 
     <section class="film" id="demo-video">
       <div class="wrap">
-        <div class="head"><h2>One minute on hemOS</h2><p>A silent recording of the real desktop and apps, with every shortcut shown on screen.</p></div>
-        <video controls playsinline preload="metadata" poster="assets/tour/film.webp" width="1600" height="900" aria-label="hemOS desktop recording with on-screen keyboard shortcuts"><source src="assets/hemos-demo.mp4" type="video/mp4"></video>
+        <div class="head"><h2>Meet hemOS</h2><p>A short film with sound. The middle is a recording of the real desktop and apps, with every shortcut shown on screen.</p></div>
+        <video controls playsinline preload="metadata" poster="assets/tour/film.webp" width="1600" height="900" aria-label="hemOS film with a desktop recording and on-screen keyboard shortcuts"><source src="assets/hemos-demo.mp4" type="video/mp4"></video>
         <div id="chapters"></div>
-        <details><summary>Video description</summary><p>Welcome opens over the wallpaper, and “Try hemOS” closes it. Super+Space opens the app grid, and typing “fil” finds Files. Images shows picture thumbnails, and a right-click opens a menu for one of them. The picture opens in the image editor and moves to workspace two with Super+Shift+2. It’s cropped to a square, then shown with the Vivid, Noir and Drama filters. Super+1 returns to Files, where a code file opens in the text editor beside it. Ctrl+H opens find and replace, which jumps between matches. Super+Enter tiles a terminal. Super+A opens the Control center, and the wallpaper, bar and open apps change through Catppuccin, Nord, Paper and Dusk. Setup shows default apps and packages. The film ends on the hemOS logo and download address.</p></details>
+        <details><summary>Video description</summary><p>White eyes open in the dark. A crimson letter H with ears stomps out of the fog, slams down, and the name hemOS drops in beside it. Titles read “This isn’t a theme. It’s a whole operating system.” Three layers stack up: Arch Linux, its own compositor, and apps written in Blood. The camera flies into the screen and the real desktop begins. Welcome opens over the wallpaper, and “Try hemOS” closes it. Super+Space opens the app grid, and typing “fil” finds Files. Images shows picture thumbnails, and a right-click opens a menu for one of them. The picture opens in the image editor and moves to workspace two with Super+Shift+2. It’s cropped to a square, then shown with the Vivid, Noir and Drama filters. Super+1 returns to Files, where a code file opens in the text editor beside it. Ctrl+H opens find and replace, which jumps between matches. Super+Enter tiles a terminal. Super+A opens the Control center, and the wallpaper, bar and open apps change through Catppuccin, Nord, Paper and Dusk. Setup shows default apps and packages. The camera pulls back out of the screen, the H drops in and crushes it, and the film ends on the hemOS name and download address.</p></details>
       </div>
     </section>
 
@@ -105,6 +105,6 @@
       <a class="go" href="kernel.html">Open the kernel lab</a>
     </section>
   </main>
-  <footer class="wrap"><span class="brand"><svg width="17" height="24" aria-hidden="true"><use href="#drop"/></svg>hemOS</span><a href="https://github.com/JRH89/hemos">Source</a><a href="api/">Blood API</a><a href="kernel.html#install">Standalone CLI</a><a href="assets/hemos-demo.mp4" download>Download the film</a></footer>
+  <footer class="wrap"><span class="brand"><svg width="20" height="22" aria-hidden="true"><use href="#mark"/></svg>hemOS</span><a href="https://github.com/JRH89/hemos">Source</a><a href="api/">Blood API</a><a href="kernel.html#install">Standalone CLI</a><a href="assets/hemos-demo.mp4" download>Download the film</a></footer>
 </body>
 </html>

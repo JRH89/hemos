@@ -1,3 +1,5 @@
+<img src="docs/assets/logo.svg" width="96" alt="hemOS logo: a crimson H with ears and white eyes">
+
 # hemOS
 
 hemOS is an Arch-based, developer-first Linux desktop with its own Wayland compositor and native Blood apps. The repository also contains an experimental [Blood](https://github.com/anomalyco/blood) capability microkernel, its standalone CLI, and a separate bare-metal QEMU boot target.
@@ -8,13 +10,13 @@ hemOS is an Arch-based, developer-first Linux desktop with its own Wayland compo
 [![Bare-Metal QEMU](https://img.shields.io/badge/bare--metal-x86--64%20QEMU-22d3ee.svg)](boot/Makefile)
 [![License: MIT](https://img.shields.io/badge/license-MIT-dc2626.svg)](LICENSE)
 
-[Try the desktop in your browser](https://jrh89.github.io/hemos/) · [Watch the 60-second recording](https://jrh89.github.io/hemos/#demo-video) · [Desktop guide](https://jrh89.github.io/hemos/desktop.html) · [Experimental kernel simulator](https://jrh89.github.io/hemos/kernel.html#simulator)
+[Try the desktop in your browser](https://jrh89.github.io/hemos/) · [Watch the film](https://jrh89.github.io/hemos/#demo-video) · [Desktop guide](https://jrh89.github.io/hemos/desktop.html) · [Experimental kernel simulator](https://jrh89.github.io/hemos/kernel.html#simulator)
 
 ## Desktop tour
 
 [![hemOS desktop recording showing the launcher, Files, the image editor, the text editor and live theme changes](docs/assets/hemos-preview.gif)](https://jrh89.github.io/hemos/#demo-video)
 
-Recorded from the real hemOS desktop and apps in a test session. The animation is an excerpt. The [full video](docs/assets/hemos-demo.mp4) is about a minute long.
+Recorded from the real hemOS desktop and apps in a test session. The animation is an excerpt. The [full film](docs/assets/hemos-demo.mp4) adds an intro and sound, and runs for about a minute and a half.
 
 ## Experimental Blood kernel
 
