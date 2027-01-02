@@ -47,6 +47,22 @@ class VM:
                 time.sleep(0.1)
         raise SystemExit(f"Could not connect to {path}")
 
+    def read(self, timeout):
+        self.serial.settimeout(timeout)
+        try:
+            data = self.serial.recv(65536)
+        except TimeoutError:
+            return
+        self.log += data
+        sys.stdout.buffer.write(data)
+        sys.stdout.flush()
+
+    def wait(self, seconds):
+        """Keep reading the console meanwhile. The firmware stops when nobody reads its output."""
+        end = time.time() + seconds
+        while (left := end - time.time()) > 0:
+            self.read(left)
+
     def expect(self, pattern, timeout=60):
         """Wait for new console output that matches, and return everything up to it."""
         end = time.time() + timeout
@@ -58,14 +74,7 @@ class VM:
                 return text[:match.end()].decode(errors="replace")
             if time.time() > end:
                 raise SystemExit(f"Timed out waiting for {pattern!r}. Last output:\n{self.log[-3000:].decode(errors='replace')}")
-            self.serial.settimeout(1)
-            try:
-                data = self.serial.recv(65536)
-                self.log += data
-                sys.stdout.buffer.write(data)
-                sys.stdout.flush()
-            except TimeoutError:
-                pass
+            self.read(1)
 
     def send(self, line):
         time.sleep(0.3)
@@ -84,7 +93,7 @@ class VM:
 
     def order(self, command):
         self.monitor.sendall(command.encode() + b"\n")
-        time.sleep(0.15)
+        self.wait(0.15)
 
     def press(self, *keys):
         for key in keys:
@@ -97,7 +106,7 @@ class VM:
     def screenshot(self, path):
         image = path + ".ppm"
         self.order(f"screendump {image}")
-        time.sleep(1.5)
+        self.wait(1.5)
         colors = subprocess.run(["convert", image, "-format", "%k", "info:"], capture_output=True, text=True, check=True)
         subprocess.run(["convert", image, "-resize", "960x", "-quality", "70", path], check=True)
         os.remove(image)
@@ -170,29 +179,29 @@ def install(work, iso, shots):
 def boot_installed(work, shots):
     vm = VM(work, "installed", [])
     try:
-        time.sleep(35)
+        vm.wait(35)
         vm.screenshot(f"{shots}/2-unlock.jpg")
         vm.type_german(PASSPHRASE)
-        time.sleep(35)
+        vm.wait(35)
         vm.screenshot(f"{shots}/3-login.jpg")
         vm.press(*"tester", "ret")
-        time.sleep(3)
+        vm.wait(3)
         vm.type_german(PASSWORD)
         for _ in range(12):
-            time.sleep(5)
+            vm.wait(5)
             colors = vm.screenshot(f"{shots}/4-desktop.jpg")
             print(f"Colors on screen after login: {colors}")
             if colors > 3000:
                 break
         else:
             raise SystemExit("The installed desktop did not appear.")
-        time.sleep(8)
+        vm.wait(8)
         vm.press("meta_l-ret")
-        time.sleep(5)
+        vm.wait(5)
         # On a German keyboard the Y and Z positions type "zy".
         vm.press(*"echo", "spc", "y", "z", "ret")
         vm.press(*"blood", "spc", *"help", "ret")
-        time.sleep(3)
+        vm.wait(3)
         vm.screenshot(f"{shots}/5-terminal.jpg")
     finally:
         vm.stop()
