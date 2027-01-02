@@ -66,25 +66,36 @@ jobs:
             hemos-macos-arm64.sha256
 
   publish:
-    name: Publish GitHub Release
+    name: Prepare the release
     needs: [build-linux]
     runs-on: ubuntu-latest
+    outputs:
+      ref: ${{ steps.release.outputs.ref }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      # A new release stays a draft until the ISO is attached, so the latest download link never breaks.
       - name: Create or update release
+        id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          # A draft has no tag yet, so a new release builds the ISO from this commit.
+          if git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null; then
+            echo "ref=$TAG" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
           cat dist/*.sha256 > dist/SHA256SUMS.txt
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/hemos-*.tar.gz dist/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$TAG" dist/hemos-*.tar.gz dist/SHA256SUMS.txt \
+              --draft --target "$GITHUB_SHA" \
               --repo "$GITHUB_REPOSITORY" \
               --title "hemOS $TAG" \
               --notes-file .github/release-notes.md
@@ -96,3 +107,19 @@ jobs:
     uses: ./.github/workflows/iso.yml
     with:
       tag: ${{ github.event.inputs.tag || github.ref_name }}
+      ref: ${{ needs.publish.outputs.ref }}
+
+  go-live:
+    name: Make the release public
+    needs: [publish, desktop]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)
+          if [ "$draft" = true ]; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft=false --latest
+          fi
