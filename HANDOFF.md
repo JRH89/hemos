@@ -1,6 +1,8 @@
 # hemOS — Handoff
 
 > **Current handoff:** Read [DESKTOP-AUDIT.md](DESKTOP-AUDIT.md) first. The historical notes below describe an older desktop and ISO.
+>
+> **Waiting to be done:** [Publish 0.7.5 to the update server](HANDOFF-UPDATE-SERVER.md).
 
 **Last updated:** 2026-12-29 (commit `1286580` on `main`, `https://github.com/JRH89/hemos`)
 
