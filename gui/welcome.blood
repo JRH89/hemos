@@ -1,7 +1,7 @@
 namespace hemos_gui
 
 @derive(Copy, Eq)
-priv enum WelcomeMsg { TryLive, Quick, Developer, Custom }
+priv enum WelcomeMsg { TryLive, Desktop, Developer }
 
 priv fn draw_welcome(palette: hemos.ThemePalette, mut v: ui.View<WelcomeMsg>) {
     let k = look_of(palette)
@@ -13,9 +13,8 @@ priv fn draw_welcome(palette: hemos.ThemePalette, mut v: ui.View<WelcomeMsg>) {
         v.text("note", "Look around first, or install it on this computer.", note)
         v.spacer("gap", .Fill, .Fixed(6.0))
         welcome_row(mut v, k, "try", "eye", "Try hemOS", "Explore the desktop. Nothing on your disk changes.", false, .TryLive)
-        welcome_row(mut v, k, "quick", "download", "Install", "The desktop and everyday apps. Best for most people.", true, .Quick)
-        welcome_row(mut v, k, "developer", "code", "Install for developers", "Adds Git, Neovim, tmux, SSH and terminal tools.", false, .Developer)
-        welcome_row(mut v, k, "custom", "adjust", "Custom install", "Choose the extra tools and languages yourself.", false, .Custom)
+        welcome_row(mut v, k, "desktop", "download", "Install hemOS", "The desktop and everyday apps. Best for most people.", true, .Desktop)
+        welcome_row(mut v, k, "developer", "code", "Install for developers", "Adds Git, Neovim, tmux, terminal tools, Blood and Bloodbank.", false, .Developer)
     }
     v.key(.Escape, ui.Mods {}, .TryLive)
 }
@@ -43,13 +42,12 @@ priv fn welcome_row(mut v: ui.View<WelcomeMsg>, k: Look, key: str, symbol: str, 
 
 priv fn run_welcome() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
     if !(std.sys.Fs.exists("/run/archiso/bootmnt") ?? false) { return 0u8 }
-    ui.app.run("hemOS Welcome", 580.0, 470.0, read_native_palette(), draw_welcome,
+    ui.app.run("hemOS Welcome", 580.0, 386.0, read_native_palette(), draw_welcome,
         { mut _palette, move msg, mut cmds =>
             let profile = match msg {
                 .TryLive => ""
-                .Quick => "quick"
+                .Desktop => "desktop"
                 .Developer => "developer"
-                .Custom => "custom"
             }
             if !profile.is_empty() {
                 spawn_detached("hemos-terminal --hold -- sudo hemos-install --profile $profile")

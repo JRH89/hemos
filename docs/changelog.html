@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en" data-theme="dusk">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>hemOS changelog</title>
+  <meta name="description" content="What's new in each release of hemOS." />
+  <meta property="og:title" content="hemOS changelog" />
+  <meta property="og:description" content="What's new in each release of hemOS." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://jrh89.github.io/hemos/changelog.html" />
+  <meta property="og:image" content="https://jrh89.github.io/hemos/assets/social-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+  <script>
+    try {
+      const saved = localStorage.getItem('hemos-theme');
+      if (/^(obsidian|dusk|paper|nord|github-dark|catppuccin|tokyo-night)$/.test(saved)) document.documentElement.dataset.theme = saved;
+    } catch {}
+  </script>
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="mark" viewBox="8 3 84 94"><path d="M10 5L37 33H63L90 5V95H66V76H34V95H10Z" fill="#b3123d" stroke="#b3123d" stroke-width="3" stroke-linejoin="round"/><path d="M22 41L44 52Q43 63 34 62Q24 60 22 41ZM78 41L56 52Q57 63 66 62Q76 60 78 41Z" fill="#fff"/></symbol></svg>
+  <nav aria-label="Main">
+    <a class="brand" href="./"><svg width="26" height="29" aria-hidden="true"><use href="#mark"/></svg>hemOS</a>
+    <a href="desktop.html">Guide</a><a href="https://github.com/JRH89/hemos">GitHub</a>
+  </nav>
+  <main class="wrap log">
+    <h1>Changelog</h1>
+    <p>What’s new in each release. <a href="https://github.com/JRH89/hemos/releases/latest/download/hemos-desktop-x86_64.iso">Download the latest hemOS</a></p>
+    <article id="v0.7.5">
+      <div class="when"><strong>0.7.5</strong><time datetime="2027-01-02">January 2, 2027</time><a href="https://github.com/JRH89/hemos/releases/tag/v0.7.5">Release page</a></div>
+      <div><h2>More hardware and a simpler install</h2><ul><li>Includes the sound firmware many newer Intel laptops need, and the latest Intel and AMD processor fixes.</li><li>Better support for 5 and 6 GHz Wi-Fi, NVIDIA graphics and video playback on Intel graphics.</li><li>The installer has two choices: the desktop, or the desktop with developer tools.</li><li>The developer install includes Blood, Bloodbank, Lancet, Vein, Serum, EKG, Aorta, Coagulate and Plasma. Setup can add them later with one button.</li><li>The installer asks for your keyboard layout, and asks for your password twice to catch typos.</li><li>A new install takes about 280 MB less space. Setup downloads extra terminal fonts when you pick them.</li></ul></div>
+    </article>
+    <article id="v0.7.4">
+      <div class="when"><strong>0.7.4</strong><time datetime="2027-01-02">January 2, 2027</time><a href="https://github.com/JRH89/hemos/releases/tag/v0.7.4">Release page</a></div>
+      <div><h2>New logo and film</h2><ul><li>A new logo: a crimson H with ears and white eyes.</li><li>A new film with a 3D intro and sound, also in the Videos folder of new accounts.</li></ul></div>
+    </article>
+    <article id="v0.7.3">
+      <div class="when"><strong>0.7.3</strong><time datetime="2027-01-01">January 1, 2027</time><a href="https://github.com/JRH89/hemos/releases/tag/v0.7.3">Release page</a></div>
+      <div><h2>Themes that change right away</h2><ul><li>Open apps change color as soon as you pick a theme. Terminals pick it up when you open a new one.</li><li>The launcher puts the best match first, so typing “text” opens Text Editor.</li><li>Esc closes the right-click menu in Files and the dialogs in the apps.</li><li>The ISO includes the Inter font, so every app looks the way it was designed.</li></ul></div>
+    </article>
+    <article id="v0.7.2">
+      <div class="when"><strong>0.7.2</strong><time datetime="2027-01-01">January 1, 2027</time><a href="https://github.com/JRH89/hemos/releases/tag/v0.7.2">Release page</a></div>
+      <div><h2>Every app redesigned</h2><ul><li>One shared look for every app, in all seven themes.</li><li>The text editor has tabs, a full toolbar, line numbers, code coloring, and find and replace.</li><li>The image app can crop, rotate, flip, adjust, filter, draw and resize, with undo.</li><li>Files has thumbnails, a list view, multi-select, search, a right-click menu, and copy and paste for whole folders.</li><li>Screenshots work again.</li></ul></div>
+    </article>
+    <article id="v0.7.1">
+      <div class="when"><strong>0.7.1</strong><time datetime="2027-01-01">January 1, 2027</time><a href="https://github.com/JRH89/hemos/releases/tag/v0.7.1">Release page</a></div>
+      <div><h2>The whole OS as one download</h2><ul><li>The bootable ISO is attached to each release, and is tested in a virtual machine first.</li><li>The desktop starts on computers and virtual machines without 3D graphics, such as VirtualBox.</li></ul></div>
+    </article>
+    <article id="v0.7.0">
+      <div class="when"><strong>0.7.0</strong><time datetime="2027-01-01">January 1, 2027</time><a href="https://github.com/JRH89/hemos/releases/tag/v0.7.0">Release page</a></div>
+      <div><h2>The hemOS desktop</h2><ul><li>hemOS gets its own Wayland compositor in place of Hyprland, with tiling and five workspaces.</li><li>Built-in apps, including Files, Text Editor, Images and Setup.</li><li>Seven themes with matching wallpapers.</li></ul></div>
+    </article>
+    <article id="v0.6.1">
+      <div class="when"><strong>0.6.1</strong><time datetime="2026-12-30">December 30, 2026</time><a href="https://github.com/JRH89/hemos/releases/tag/v0.6.1">Release page</a></div>
+      <div><h2>First graphical apps</h2><ul><li>The launcher, bar and Hub become graphical Blood apps.</li><li>The first bootable ISO and disk installer.</li></ul></div>
+    </article>
+    <article id="v0.1">
+      <div class="when"><strong>0.1 to 0.5</strong><time datetime="2026-12-29">December 29, 2026</time></div>
+      <div><h2>Where it started</h2><ul><li>An experimental microkernel written in Blood, with a small program that boots it in QEMU.</li><li>The <code>hemos</code> command, and the first Linux desktop setup built on Hyprland.</li></ul></div>
+    </article>
+  </main>
+  <footer class="wrap"><span class="brand"><svg width="20" height="22" aria-hidden="true"><use href="#mark"/></svg>hemOS</span><a href="https://github.com/JRH89/hemos">Source</a><a href="api/">Blood API</a><a href="kernel.html#install">Standalone CLI</a></footer>
+</body>
+</html>

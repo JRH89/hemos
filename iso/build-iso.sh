@@ -97,7 +97,7 @@ export PS1='\[\e[1;31m\]hemOS\[\e[0m\] \[\e[90m\]\w\[\e[0m\] \[\e[31m\]$\[\e[0m\
 EOF
 cat > "$STAGE_DIR/airootfs/home/hemos/.bash_profile" <<'EOF'
 [ -f ~/.bashrc ] && . ~/.bashrc
-if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then
+if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty 2>/dev/null)" = "/dev/tty1" ]; then
   exec /usr/local/bin/hemos-session
 fi
 EOF
@@ -143,7 +143,7 @@ install -d "$STAGE_DIR/airootfs/usr/share/hemos/starter"
 install -m644 "$ISO_SRC/airootfs/usr/share/hemos/starter/"* "$STAGE_DIR/airootfs/usr/share/hemos/starter/"
 install -m644 "$ISO_SRC/airootfs/usr/share/hemos/wallpapers/obsidian-serene.jpg" "$STAGE_DIR/airootfs/usr/share/hemos/starter/hemOS-wallpaper.jpg"
 # Keep installed and live desktop packages in sync. Leave the live boot and partitioning tools on the ISO.
-awk 'NF && !/^#/ && $1 !~ /^(mkinitcpio-archiso|mkinitcpio-nfs-utils|nbd|pv|syslinux|edk2-shell|arch-install-scripts|parted|dosfstools|git|neovim|tmux|ripgrep|fd|ghostty|docker)$/' \
+awk 'NF && !/^#/ && $1 !~ /^(mkinitcpio-archiso|mkinitcpio-nfs-utils|nbd|pv|syslinux|edk2-shell|arch-install-scripts|parted|dosfstools|git|neovim|tmux|ripgrep|fd|ghostty)$/' \
   "$ISO_SRC/packages.x86_64" > "$STAGE_DIR/airootfs/usr/share/hemos/install-packages"
 install -Dm755 "$ISO_SRC/airootfs/usr/local/bin/hemos-session" "$STAGE_DIR/airootfs/usr/local/bin/hemos-session"
 install -Dm755 "$ISO_SRC/airootfs/usr/local/bin/hemos-install" "$STAGE_DIR/airootfs/usr/local/bin/hemos-install"
@@ -152,7 +152,7 @@ install -Dm644 "$ISO_SRC/airootfs/usr/share/wayland-sessions/hemos.desktop" "$ST
 install -Dm644 "$ISO_SRC/airootfs/usr/share/hemos/hemos-signing-key.asc" "$STAGE_DIR/airootfs/usr/share/hemos/hemos-signing-key.asc"
 
 # The live session uses its staged files. New installations register the same files with pacman.
-desktop_version="${HEMOS_DESKTOP_VERSION:-0.7.4}"
+desktop_version="${HEMOS_DESKTOP_VERSION:-0.7.5}"
 desktop_release="${HEMOS_DESKTOP_RELEASE:-$(date -u +%Y%m%d%H%M%S)}"
 # The exact package and version in the ISO are exported together for the signed feed.
 install -d "$OUT_DIR"

@@ -1,7 +1,13 @@
-## New in 0.7.4
+## New in 0.7.5
 
-- hemOS has a new logo: a crimson H with ears and white eyes. It's on the top bar, the website and the docs.
-- There is a new film with a 3D intro and sound. It's on the website and in the Videos folder of new accounts.
+- Includes the sound firmware many newer Intel laptops need, and the latest Intel and AMD processor fixes.
+- Better support for 5 and 6 GHz Wi-Fi, NVIDIA graphics and video playback on Intel graphics.
+- The installer has two choices: the desktop, or the desktop with developer tools.
+- The developer install includes Blood, Bloodbank, Lancet, Vein, Serum, EKG, Aorta, Coagulate and Plasma. Setup can add them later with one button.
+- The installer asks for your keyboard layout, and asks for your password twice to catch typos.
+- A new install takes about 280 MB less space. Setup downloads extra terminal fonts when you pick them.
+
+Everything that changed in earlier releases is in the [changelog](https://jrh89.github.io/hemos/changelog.html).
 
 ## Download the desktop
 

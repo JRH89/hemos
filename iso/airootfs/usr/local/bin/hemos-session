@@ -10,6 +10,14 @@ export MOZ_ENABLE_WAYLAND=1
 export QT_QPA_PLATFORM=wayland
 export WLR_RENDERER_ALLOW_SOFTWARE=1
 
+# The installer saves the keyboard layout here for the console and the desktop.
+if [ -r /etc/vconsole.conf ]; then
+  . /etc/vconsole.conf
+  if [ -n "${XKBLAYOUT:-}" ]; then
+    export XKB_DEFAULT_LAYOUT="$XKBLAYOUT" XKB_DEFAULT_VARIANT="${XKBVARIANT:-}" XKB_DEFAULT_OPTIONS="${XKBOPTIONS:-}"
+  fi
+fi
+
 systemctl --user start --no-block pipewire.service wireplumber.service || true
 mkdir -p -- "$HOME/Work" "$HOME/Projects" "$HOME/Images" "$HOME/Videos" "$HOME/Documents" || true
 if [ ! -e "$HOME/.local/share/hemos/starter-installed" ] && [ -d /usr/share/hemos/starter ]; then

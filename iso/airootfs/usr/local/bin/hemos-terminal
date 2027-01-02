@@ -17,6 +17,8 @@ case "$font" in
     geist) family="GeistMono Nerd Font Mono" ;;
     *) family="JetBrainsMono Nerd Font Mono" ;;
 esac
+# Saved settings can name a font that isn't installed here.
+if [[ $family != JetBrains* && -z $(fc-list "$family") ]]; then family="JetBrainsMono Nerd Font Mono"; fi
 
 hold=false
 if [[ ${1:-} == --hold ]]; then hold=true; shift; fi

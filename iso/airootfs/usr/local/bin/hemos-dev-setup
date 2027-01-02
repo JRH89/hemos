@@ -16,6 +16,16 @@ agent_valid() { [[ $1 == none || $1 == codex || $1 == claude || $1 == gemini || 
 profile_valid() { [[ $1 =~ ^[A-Za-z0-9_-]{1,32}$ ]]; }
 installed() { [[ -x /usr/bin/$1 ]]; }
 
+font_package() {
+    case "$1" in
+        jetbrains) printf 'ttf-jetbrains-mono-nerd\n' ;;
+        fira) printf 'ttf-firacode-nerd\n' ;;
+        cascadia) printf 'ttf-cascadia-code-nerd\n' ;;
+        geist) printf 'otf-geist-mono-nerd\n' ;;
+        *) fail "Choose jetbrains, fira, cascadia or geist" ;;
+    esac
+}
+
 read_defaults() {
     local path=$1
     local -a values=()
@@ -43,6 +53,10 @@ show_choices() {
     for tool in nano nvim foot ghostty bash zsh fish chromium firefox codex claude gemini opencode; do
         if command -v "$tool" >/dev/null; then printf '%s\n' "$tool"; fi
     done
+    for tool in jetbrains fira cascadia geist; do
+        if pacman -Qq -- "$(font_package "$tool")" &>/dev/null; then printf '%s\n' "$tool"; fi
+    done
+    if [[ -x $HOME/.blood/bin/blood && -x $HOME/.blood/bin/bloodbank ]]; then printf 'blood-tools\n'; fi
 }
 
 agent_login() {
@@ -69,12 +83,12 @@ verify() {
 install_blood_tools() {
     local tmp=$1
     if ! command -v blood >/dev/null; then
-        local version=0.0.27 archive=blood-0.0.27-linux-x86_64.tar.gz
+        local version=0.0.30 archive=blood-0.0.30-linux-x86_64.tar.gz
         local release="https://github.com/anomalyco/blood/releases/download/v$version"
-        local checksum=cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a
+        local checksum=634709a5df3dcea0b6922ad6d48c426cfe92987f1457c4a13e678ab4915cf1ab
         printf 'Installing Blood %s…\n' "$version"
         download "https://raw.githubusercontent.com/anomalyco/blood/v$version/tools/install/install.sh" "$tmp/install-blood"
-        verify 29e42b571c5a519500dd65a94a285d20ade25f9a953f78c935f139309b526251 "$tmp/install-blood"
+        verify aa370ee4ec5204e7c76273840e27af55ca55a72f8171f29de323aae0ad6a2a6e "$tmp/install-blood"
         download "$release/$archive" "$tmp/$archive"
         verify "$checksum" "$tmp/$archive"
         printf '%s  %s\n' "$checksum" "$archive" > "$tmp/SHA256SUMS.txt"
@@ -96,6 +110,13 @@ install_blood_tools() {
             [[ -x $HOME/.blood/bin/bloodbank ]] || fail "Could not install Bloodbank"
     fi
     bloodbank --version
+    # Exact versions download straight from each release, without GitHub's rate-limited version lookup.
+    local tool name failed=()
+    for tool in lancet@v1.0.1 vein@v1.0.1 serum@v1.0.0 ekg@v1.0.1 aorta@v1.0.1 coagulate@v1.0.1 plasma@v1.0.0; do
+        name=${tool%@*}
+        if [[ ! -x $HOME/.blood/bin/$name ]] && ! bloodbank install "JRH89/$tool"; then failed+=("$name"); fi
+    done
+    (( ${#failed[@]} == 0 )) || fail "These tools did not install: ${failed[*]}. Run this again to retry."
 }
 
 case "${1:-}" in
@@ -122,19 +143,42 @@ case "${1:-}" in
         [[ $# == 2 ]] || fail "Choose a provider CLI"
         agent_login "$2"
         ;;
+    font)
+        [[ $# == 2 ]] || fail "Choose a font"
+        package=$(font_package "$2")
+        pacman -Qq -- "$package" &>/dev/null || sudo pacman -Syu --needed -- "$package"
+        mkdir -p -- "$config_dir"
+        printf '%s\n' "$2" > "$config_dir/terminal-font"
+        printf 'Font saved. Open a new terminal to use it.\n'
+        exit
+        ;;
+    blood-tools)
+        (( EUID != 0 )) || fail "Run this as your desktop user"
+        packages=()
+        # bloodbank doctor looks for programs with which.
+        for tool in clang lld curl git which; do
+            if ! installed "$tool"; then packages+=("$tool"); fi
+        done
+        if (( ${#packages[@]} )); then sudo pacman -Syu --needed -- "${packages[@]}"; fi
+        mkdir -p "$HOME/.blood/bin"
+        blood_tmp=$(mktemp -d "$HOME/.blood/bin/.hemos-install.XXXXXXXX")
+        trap 'rm -rf -- "$blood_tmp"' EXIT
+        install_blood_tools "$blood_tmp"
+        printf 'Blood, Bloodbank and the Blood tools are ready. Open a new terminal to use them.\n'
+        exit
+        ;;
     github-login|backup|restore)
         exec /usr/local/bin/hemos-profile-backup "$@"
         ;;
 esac
 
-[[ ${1:-} == configure && $# == 8 ]] ||
-    fail "Usage: hemos-dev-setup configure EDITOR TERMINAL SHELL BROWSER AGENT yes|no PROFILE"
+[[ ${1:-} == configure && $# == 7 ]] ||
+    fail "Usage: hemos-dev-setup configure EDITOR TERMINAL SHELL BROWSER AGENT PROFILE"
 (( EUID != 0 )) || fail "Run Setup as your desktop user"
-editor=$2 terminal=$3 shell=$4 browser=$5 agent=$6 blood_tools=$7 profile=$8
+editor=$2 terminal=$3 shell=$4 browser=$5 agent=$6 profile=$7
 editor_valid "$editor" && terminal_valid "$terminal" && shell_valid "$shell" &&
     browser_valid "$browser" && agent_valid "$agent" || fail "Unsupported default"
 [[ -z $profile ]] || profile_valid "$profile" || fail "Use 1–32 letters, digits, underscores, or hyphens in profile names"
-[[ $blood_tools == yes || $blood_tools == no ]] || fail "Choose yes or no for Blood tools"
 [[ $agent == none ]] || command -v "$agent" >/dev/null || fail "$agent is not installed"
 
 packages=()
@@ -143,26 +187,12 @@ for tool in "$editor" "$terminal" "$shell" "$browser"; do
         if [[ $tool == nvim ]]; then packages+=(neovim); else packages+=("$tool"); fi
     fi
 done
-if [[ $blood_tools == yes ]]; then
-    for tool in clang lld curl git; do
-        if ! installed "$tool"; then packages+=("$tool"); fi
-    done
-fi
 if (( ${#packages[@]} )); then
     sudo pacman -Syu --needed -- "${packages[@]}"
 fi
 for tool in "$editor" "$terminal" "$shell" "$browser"; do
     installed "$tool" || fail "Required executable /usr/bin/$tool is missing"
 done
-if [[ $blood_tools == yes ]]; then
-    for tool in clang lld curl git; do
-        installed "$tool" || fail "Required build tool /usr/bin/$tool is missing"
-    done
-    mkdir -p "$HOME/.blood/bin"
-    blood_tmp=$(mktemp -d "$HOME/.blood/bin/.hemos-install.XXXXXXXX")
-    trap 'rm -rf -- "$blood_tmp"' EXIT
-    install_blood_tools "$blood_tmp"
-fi
 
 xdg-mime default hemos-web.desktop x-scheme-handler/http x-scheme-handler/https text/html
 if [[ -n $profile && $profile != hemos-current ]]; then

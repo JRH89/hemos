@@ -24,13 +24,12 @@ fi
 PRESELECTED_PROFILE=""
 if [ "$#" -ne 0 ]; then
   if [ "$#" -ne 2 ] || [ "$1" != "--profile" ]; then
-    echo "Usage: hemos-install [--profile quick|developer|custom]" >&2
+    echo "Usage: hemos-install [--profile desktop|developer]" >&2
     exit 2
   fi
   case "$2" in
-    quick) PRESELECTED_PROFILE=1; PROFILE_NAME=Quick ;;
-    developer) PRESELECTED_PROFILE=2; PROFILE_NAME="Quick Developer" ;;
-    custom) PRESELECTED_PROFILE=3; PROFILE_NAME=Custom ;;
+    desktop) PRESELECTED_PROFILE=1; PROFILE_NAME=Desktop ;;
+    developer) PRESELECTED_PROFILE=2; PROFILE_NAME=Developer ;;
     *) echo "Unknown install profile." >&2; exit 2 ;;
   esac
 fi
@@ -44,6 +43,43 @@ if [ -n "$PRESELECTED_PROFILE" ]; then
   printf 'Selected profile: %s\n' "$PROFILE_NAME"
 fi
 echo
+
+# Set the keyboard first, so passwords are typed on the layout the installed system will use.
+KEYMAPS=/usr/share/systemd/kbd-model-map
+while :; do
+  read -r -p "Keyboard layout, such as us, uk, de, fr or es. Type list to see them all [us]: " KEYMAP
+  KEYMAP="${KEYMAP:-us}"
+  if [ "$KEYMAP" = list ]; then
+    awk '!/^#/ && NF { print $1 }' "$KEYMAPS" | sort -u | column -c 76
+    continue
+  fi
+  # Accept the console name or the desktop name, such as uk or gb.
+  if read -r KEYMAP XKBLAYOUT XKBVARIANT XKBOPTIONS < <(awk -v want="$KEYMAP" '
+      /^#/ || !NF { next }
+      $1 == want { found = $0; exit }
+      $2 == want && $4 == "-" && !found { found = $0 }
+      END { if (found) { split(found, f); print f[1], f[2], f[4], f[5] } }' "$KEYMAPS"); then
+    break
+  fi
+  echo "No layout has that name."
+done
+[ "$XKBVARIANT" != - ] || XKBVARIANT=""
+[ "$XKBOPTIONS" != - ] || XKBOPTIONS=""
+if [ "$KEYMAP" != us ]; then
+  # The live desktop runs as the user who called sudo.
+  live_desktop=""
+  for socket in "/run/user/${SUDO_UID:-none}"/wayland-*.hemos; do
+    if [ -S "$socket" ]; then live_desktop="$(basename "$socket" .hemos)"; fi
+  done
+  if [ -n "$live_desktop" ]; then
+    XDG_RUNTIME_DIR="/run/user/$SUDO_UID" WAYLAND_DISPLAY="$live_desktop" \
+      hemos-compositor --keyboard "$XKBLAYOUT:$XKBVARIANT:$XKBOPTIONS"
+    sleep 1
+  else
+    loadkeys "$KEYMAP"
+  fi
+  echo "This keyboard now uses the $KEYMAP layout."
+fi
 
 read -r -p "Target disk to WIPE and install to (e.g. /dev/vda or /dev/nvme0n1): " DISK
 DISK="$(realpath -- "$DISK")"
@@ -70,12 +106,19 @@ if [[ ! "$HOSTNAME" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]]; then
   exit 1
 fi
 
-read -r -s -p "Password for $USERNAME: " USERPASS
-echo
-if [ -z "$USERPASS" ]; then
-  echo "error: password cannot be empty" >&2
-  exit 1
-fi
+while :; do
+  IFS= read -r -s -p "Password for $USERNAME: " USERPASS
+  echo
+  if [ -z "$USERPASS" ]; then
+    echo "The password can't be empty."
+    continue
+  fi
+  IFS= read -r -s -p "Type the password again: " confirmation
+  echo
+  if [ "$USERPASS" = "$confirmation" ]; then break; fi
+  echo "The passwords don't match. Try again."
+done
+unset confirmation
 
 read -r -p "Timezone [America/Los_Angeles]: " TIMEZONE
 TIMEZONE="${TIMEZONE:-America/Los_Angeles}"
@@ -89,19 +132,15 @@ if [ -n "$PRESELECTED_PROFILE" ]; then
   PROFILE="$PRESELECTED_PROFILE"
   printf 'Setup profile: %s\n' "$PROFILE_NAME"
 else
-  echo "1. Quick    2. Quick Developer    3. Custom"
+  echo "1. Desktop      The desktop and everyday apps"
+  echo "2. Developer    Adds Git, Neovim, tmux, terminal tools, Blood and Bloodbank"
   read -r -p "Setup profile [1]: " PROFILE
 fi
 extra=()
 case "${PROFILE:-1}" in
   1) ;;
-  2) extra=(git neovim tmux ripgrep fd jq openssh) ;;
-  3)
-    for package in git neovim tmux ghostty fish zsh python nodejs npm rust go docker; do
-      read -r -p "Install $package? [y/N]: " choice
-      case "$choice" in y|Y|yes) extra+=("$package");; esac
-    done ;;
-  *) echo "Choose profile 1, 2 or 3." >&2; exit 1 ;;
+  2) extra=(git neovim tmux ripgrep fd clang lld which) ;;
+  *) echo "Choose profile 1 or 2." >&2; exit 1 ;;
 esac
 read -r -p "Encrypt the system and home data with LUKS2? [y/N]: " choice
 LUKS=false
@@ -191,6 +230,9 @@ pacstrap -K /mnt "${packages[@]}" "${extra[@]}"
 echo "[4/7] Generating fstab and system configuration..."
 genfstab -U /mnt >> /mnt/etc/fstab
 echo "$HOSTNAME" > /mnt/etc/hostname
+# The console, the disk unlock prompt and the desktop all read this file.
+printf 'KEYMAP="%s"\nXKBLAYOUT="%s"\nXKBVARIANT="%s"\nXKBOPTIONS="%s"\n' \
+  "$KEYMAP" "$XKBLAYOUT" "$XKBVARIANT" "$XKBOPTIONS" > /mnt/etc/vconsole.conf
 cat > /mnt/etc/hosts <<EOF
 127.0.0.1 localhost
 ::1       localhost
@@ -241,7 +283,7 @@ systemctl enable NetworkManager seatd bluetooth systemd-timesyncd
 cat > "/home/${USERNAME}/.bash_profile" <<'PROFILE_EOF'
 [ -f ~/.bashrc ] && . ~/.bashrc
 export PATH="$HOME/.blood/bin:$PATH"
-if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then
+if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty 2>/dev/null)" = "/dev/tty1" ]; then
   exec /usr/local/bin/hemos-session
 fi
 PROFILE_EOF
@@ -286,6 +328,12 @@ ENTRY_EOF
 CHROOT_EOF
 
 echo "[7/7] Finishing up..."
+if [ "${PROFILE:-1}" = 2 ]; then
+  echo "Installing Blood, Bloodbank and the Blood tools..."
+  if ! arch-chroot /mnt runuser -l "$USERNAME" -c 'hemos-dev-setup blood-tools'; then
+    echo "The Blood tools didn't finish installing. After you restart, open Setup, then Packages, to try again."
+  fi
+fi
 cleanup_install_mounts
 trap - EXIT
 echo
