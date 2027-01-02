@@ -1,7 +1,12 @@
-## New in 0.7.4
+## New in 0.7.5
 
-- hemOS has a new logo: a crimson H with ears and white eyes. It's on the top bar, the website and the docs.
-- There is a new film with a 3D intro and sound. It's on the website and in the Videos folder of new accounts.
+More hardware support, in the live ISO and on installed systems:
+
+- Sound firmware for many newer Intel laptops.
+- Processor updates for Intel and AMD.
+- Wi-Fi region rules, for 5 and 6 GHz networks.
+- Graphics support for the apps on NVIDIA cards, using the open source driver.
+- Hardware video playback on Intel graphics.
 
 ## Download the desktop
 

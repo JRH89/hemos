@@ -3,6 +3,10 @@
 base
 linux
 linux-firmware
+sof-firmware
+intel-ucode
+amd-ucode
+wireless-regdb
 pacman
 archlinux-keyring
 gnome-keyring
@@ -56,6 +60,8 @@ ttf-dejavu
 mesa
 vulkan-intel
 vulkan-radeon
+vulkan-nouveau
+intel-media-driver
 vulkan-swrast
 neovim
 nano
