@@ -45,7 +45,6 @@ priv struct SetupState {
     profiles: Vec<str> = []
     profile: str = ""
     repo: str = ""
-    blood_tools: bool = false
     name: str = ""
     email: str = ""
     font: str = "jetbrains"
@@ -192,18 +191,17 @@ priv fn draw_setup_defaults(s: SetupState, k: Look, mut v: ui.View<SetupMsg>) {
         setup_choices(s, k, 2, "Shell", ["bash", "zsh", "fish"], mut v)
         setup_choices(s, k, 3, "Browser", ["chromium", "firefox"], mut v)
         setup_choices(s, k, 4, "Coding agent", ["none", "codex", "claude", "gemini", "opencode"], mut v)
-        v.row("extra", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
+        if s.defaults[4] != "none" && s.installed.contains(s.defaults[4]) { v.row("extra", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
             v.spacer("in", .Fixed(104.0), .Fixed(1.0))
-            chip(mut v, k, "blood", if s.blood_tools { "Blood tools will install" } else { "Also install Blood tools" }, s.blood_tools, .BloodTools)
-            if s.defaults[4] != "none" && s.installed.contains(s.defaults[4]) { push(mut v, k, "login", "user", "Sign in to ${setup_name(s.defaults[4])}", .Plain, .AgentLogin) }
-        }
+            push(mut v, k, "login", "user", "Sign in to ${setup_name(s.defaults[4])}", .Plain, .AgentLogin)
+        } }
         v.row("apply", ui.Box { w: .Fill, h: .Hug, gap: 8.0 }) { mut v =>
             v.space()
             push(mut v, k, "reload", "refresh", "Undo changes", .Plain, .Reload)
             push(mut v, k, "save", "check", "Apply", .Primary, .ApplyDefaults)
         }
     }
-    setup_card(mut v, k, "look", "Terminal and keyboard", "Saved as soon as you choose") { mut v =>
+    setup_card(mut v, k, "look", "Terminal and keyboard", "Saved as soon as you choose. Other fonts download when you pick them.") { mut v =>
         let name = ink_style(mut v, k.text, 13.0, ui.FACE_MEDIUM)
         v.row("fonts", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
             v.text_box("text", "Font", .Fixed(104.0), .Hug, name)
@@ -259,6 +257,13 @@ priv fn draw_setup_packages(s: SetupState, k: Look, mut v: ui.View<SetupMsg>) {
             }
             v.space()
             push(mut v, k, "update", "refresh", "Update everything", .Plain, .PackageAction { value: "update" })
+        }
+    }
+    let has_blood = s.installed.contains("blood-tools")
+    setup_card(mut v, k, "blood", "Blood", "The language hemOS is built with, plus Bloodbank, Lancet, Vein, Serum, EKG, Aorta, Coagulate and Plasma") { mut v =>
+        v.row("apply", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+            v.space()
+            push(mut v, k, "install", if has_blood { "check" } else { "download" }, if has_blood { "Installed. Check for missing tools" } else { "Install Blood tools" }, if has_blood { .Plain } else { .Primary }, .BloodTools)
         }
     }
     let count: u64 = 0
@@ -358,6 +363,10 @@ priv fn run_setup() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.W
                 .Profile { value } => s.profile = move value
                 .Repo { value } => s.repo = move value
                 .Font { value } => {
+                    if !s.installed.contains(value) {
+                        s.notice = if setup_terminal(["hemos-dev-setup", "font", value.clone()]) { "Finish installing the font in the terminal." } else { "Could not open the setup terminal." }
+                        return
+                    }
                     let home = std.sys.Env.var("HOME") ?? "/tmp"
                     let directory = "$home/.config/hemos"
                     let _ = (try std.sys.Fs.make_dir_all(directory)).ok()
@@ -412,11 +421,10 @@ priv fn run_setup() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.W
                     }
                 }
                 .Toggle { index } => s.selected[index] = !s.selected[index]
-                .BloodTools => s.blood_tools = !s.blood_tools
+                .BloodTools => s.notice = if setup_terminal(["hemos-dev-setup", "blood-tools"]) { "Finish installing Blood in the terminal." } else { "Could not open the setup terminal." }
                 .ApplyDefaults => {
                     let args: Vec<str> = ["hemos-dev-setup", "configure"]
                     for value in s.defaults { args.push(value.clone()) }
-                    args.push(if s.blood_tools { "yes" } else { "no" })
                     args.push(s.profile.trim())
                     s.notice = if setup_terminal(args) { "Finish applying defaults in the terminal." } else { "Could not open the setup terminal." }
                 }

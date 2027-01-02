@@ -53,9 +53,6 @@ slurp
 wl-clipboard
 bubblewrap
 ttf-jetbrains-mono-nerd
-ttf-firacode-nerd
-ttf-cascadia-code-nerd
-otf-geist-mono-nerd
 ttf-dejavu
 mesa
 vulkan-intel
@@ -71,6 +68,4 @@ ripgrep
 fd
 jq
 btop
-htop
 curl
-docker

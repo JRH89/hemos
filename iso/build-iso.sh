@@ -143,7 +143,7 @@ install -d "$STAGE_DIR/airootfs/usr/share/hemos/starter"
 install -m644 "$ISO_SRC/airootfs/usr/share/hemos/starter/"* "$STAGE_DIR/airootfs/usr/share/hemos/starter/"
 install -m644 "$ISO_SRC/airootfs/usr/share/hemos/wallpapers/obsidian-serene.jpg" "$STAGE_DIR/airootfs/usr/share/hemos/starter/hemOS-wallpaper.jpg"
 # Keep installed and live desktop packages in sync. Leave the live boot and partitioning tools on the ISO.
-awk 'NF && !/^#/ && $1 !~ /^(mkinitcpio-archiso|mkinitcpio-nfs-utils|nbd|pv|syslinux|edk2-shell|arch-install-scripts|parted|dosfstools|git|neovim|tmux|ripgrep|fd|ghostty|docker)$/' \
+awk 'NF && !/^#/ && $1 !~ /^(mkinitcpio-archiso|mkinitcpio-nfs-utils|nbd|pv|syslinux|edk2-shell|arch-install-scripts|parted|dosfstools|git|neovim|tmux|ripgrep|fd|ghostty)$/' \
   "$ISO_SRC/packages.x86_64" > "$STAGE_DIR/airootfs/usr/share/hemos/install-packages"
 install -Dm755 "$ISO_SRC/airootfs/usr/local/bin/hemos-session" "$STAGE_DIR/airootfs/usr/local/bin/hemos-session"
 install -Dm755 "$ISO_SRC/airootfs/usr/local/bin/hemos-install" "$STAGE_DIR/airootfs/usr/local/bin/hemos-install"

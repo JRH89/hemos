@@ -434,7 +434,7 @@ const cards = themes.map(t => {
   } },
   launcher: { cls: 'launch', float: true, build(el, w) {
     const all = [['Terminal', 'terminal', 'terminal'], ['Files', 'files', 'files'], ['Calculator', 'calculator', 'calc'], ['hemOS AI Hub', 'hub', 'hub'], ['Next Theme', 'theme', 'theme'],
-      ['Text Editor', 'editor', 'editor'], ['Images', 'images', 'image'], ['Browser', 'browser'], ['Neovim', 'neovim'], ['PDF Viewer', 'pdf'], ['Setup', 'setup'], ['Htop', 'htop'], ['mpv Media Player', 'video']];
+      ['Text Editor', 'editor', 'editor'], ['Images', 'images', 'image'], ['Browser', 'browser'], ['Neovim', 'neovim'], ['PDF Viewer', 'pdf'], ['Setup', 'setup'], ['mpv Media Player', 'video']];
     const input = make('input', { placeholder: 'Search apps', autocomplete: 'off', spellcheck: false }), grid = make('div'), count = make('span');
     input.setAttribute('aria-label', 'Search apps');
     const start = kind => {

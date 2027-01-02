@@ -964,8 +964,13 @@ static void keyboard_key(struct wl_listener *listener, void *data) {
             xkb_layout_index_t layout = xkb_state_key_get_layout(device->xkb_state, event->keycode + 8);
             int count = xkb_keymap_key_get_syms_by_level(device->keymap,
                 event->keycode + 8, layout, 0, &symbols);
-            *consumed = count > 0 && shortcut(keyboard->desktop, symbols[0],
-                wlr_keyboard_get_modifiers(device));
+            xkb_keysym_t symbol = count > 0 ? symbols[0] : XKB_KEY_NoSymbol;
+            // French and some other layouts need Shift for digits, so match workspace keys by position.
+            uint32_t mods = wlr_keyboard_get_modifiers(device);
+            if ((mods & WLR_MODIFIER_LOGO) && event->keycode >= KEY_1 && event->keycode < KEY_1 + WORKSPACES) {
+                symbol = XKB_KEY_1 + event->keycode - KEY_1;
+            }
+            *consumed = shortcut(keyboard->desktop, symbol, mods);
             if (*consumed) {
                 return;
             }
@@ -995,6 +1000,43 @@ static void keyboard_destroy(struct wl_listener *listener, void *data) {
     free(keyboard);
 }
 
+// A NULL layout follows the XKB_DEFAULT_* environment variables.
+static struct xkb_keymap *load_keymap(const struct xkb_rule_names *layout) {
+    struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    if (!context) {
+        return NULL;
+    }
+    struct xkb_keymap *keymap = xkb_keymap_new_from_names(context, layout, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    xkb_context_unref(context);
+    return keymap;
+}
+
+// Takes LAYOUT:VARIANT:OPTIONS and keeps the current keyboard when the layout is unknown.
+static void set_keyboard_layout(struct desktop *desktop, char *value) {
+    char *variant = strchr(value, ':');
+    char *options = variant ? strchr(variant + 1, ':') : NULL;
+    if (!options) {
+        return;
+    }
+    *variant++ = '\0';
+    *options++ = '\0';
+    struct xkb_keymap *keymap = load_keymap(&(struct xkb_rule_names){
+        .layout = value, .variant = variant, .options = options});
+    if (!keymap) {
+        wlr_log(WLR_ERROR, "Unknown keyboard layout %s", value);
+        return;
+    }
+    // Keyboards plugged in later and programs started later use the same layout.
+    setenv("XKB_DEFAULT_LAYOUT", value, 1);
+    setenv("XKB_DEFAULT_VARIANT", variant, 1);
+    setenv("XKB_DEFAULT_OPTIONS", options, 1);
+    struct keyboard *keyboard;
+    wl_list_for_each(keyboard, &desktop->keyboards, link) {
+        wlr_keyboard_set_keymap(keyboard->device, keymap);
+    }
+    xkb_keymap_unref(keymap);
+}
+
 static void new_input(struct wl_listener *listener, void *data) {
     struct desktop *desktop = wl_container_of(listener, desktop, new_input);
     struct wlr_input_device *device = data;
@@ -1003,12 +1045,7 @@ static void new_input(struct wl_listener *listener, void *data) {
     }
     if (device->type == WLR_INPUT_DEVICE_KEYBOARD) {
         struct wlr_keyboard *wlr = wlr_keyboard_from_input_device(device);
-        struct xkb_context *context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-        if (!context) {
-            return;
-        }
-        struct xkb_keymap *keymap = xkb_keymap_new_from_names(context, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
-        xkb_context_unref(context);
+        struct xkb_keymap *keymap = load_keymap(NULL);
         if (!keymap) {
             return;
         }
@@ -1185,11 +1222,15 @@ static int terminate(int signal_number, void *data) {
 
 static int workspace_request(int fd, uint32_t mask, void *data) {
     (void)mask;
-    char value[40];
+    char value[128];
     ssize_t length = recv(fd, value, sizeof(value) - 1, MSG_TRUNC);
     if (length > 1 && length < (ssize_t)sizeof(value) && value[0] == 'r') {
         value[length] = '\0';
         set_resolution(data, value + 1);
+    }
+    if (length > 1 && length < (ssize_t)sizeof(value) && value[0] == 'k') {
+        value[length] = '\0';
+        set_keyboard_layout(data, value + 1);
     }
     if (length == 1 && value[0] == 'w') {
         reload_wallpaper(data);
@@ -1235,6 +1276,11 @@ int main(int argc, char **argv) {
     if (argc == 3 && strcmp(argv[1], "--resolution") == 0) {
         char value[40];
         int length = snprintf(value, sizeof(value), "r%s", argv[2]);
+        return length > 1 && (size_t)length < sizeof(value) ? send_request(value) : EXIT_FAILURE;
+    }
+    if (argc == 3 && strcmp(argv[1], "--keyboard") == 0) {
+        char value[128];
+        int length = snprintf(value, sizeof(value), "k%s", argv[2]);
         return length > 1 && (size_t)length < sizeof(value) ? send_request(value) : EXIT_FAILURE;
     }
     if (argc == 2 && strcmp(argv[1], "--reload-wallpaper") == 0) {
