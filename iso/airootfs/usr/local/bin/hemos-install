@@ -139,7 +139,7 @@ fi
 extra=()
 case "${PROFILE:-1}" in
   1) ;;
-  2) extra=(git neovim tmux ripgrep fd clang lld) ;;
+  2) extra=(git neovim tmux ripgrep fd clang lld which) ;;
   *) echo "Choose profile 1 or 2." >&2; exit 1 ;;
 esac
 read -r -p "Encrypt the system and home data with LUKS2? [y/N]: " choice
@@ -283,7 +283,7 @@ systemctl enable NetworkManager seatd bluetooth systemd-timesyncd
 cat > "/home/${USERNAME}/.bash_profile" <<'PROFILE_EOF'
 [ -f ~/.bashrc ] && . ~/.bashrc
 export PATH="$HOME/.blood/bin:$PATH"
-if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then
+if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty 2>/dev/null)" = "/dev/tty1" ]; then
   exec /usr/local/bin/hemos-session
 fi
 PROFILE_EOF

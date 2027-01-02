@@ -97,7 +97,7 @@ export PS1='\[\e[1;31m\]hemOS\[\e[0m\] \[\e[90m\]\w\[\e[0m\] \[\e[31m\]$\[\e[0m\
 EOF
 cat > "$STAGE_DIR/airootfs/home/hemos/.bash_profile" <<'EOF'
 [ -f ~/.bashrc ] && . ~/.bashrc
-if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty)" = "/dev/tty1" ]; then
+if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty 2>/dev/null)" = "/dev/tty1" ]; then
   exec /usr/local/bin/hemos-session
 fi
 EOF

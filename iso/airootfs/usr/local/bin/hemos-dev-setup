@@ -155,7 +155,8 @@ case "${1:-}" in
     blood-tools)
         (( EUID != 0 )) || fail "Run this as your desktop user"
         packages=()
-        for tool in clang lld curl git; do
+        # bloodbank doctor looks for programs with which.
+        for tool in clang lld curl git which; do
             if ! installed "$tool"; then packages+=("$tool"); fi
         done
         if (( ${#packages[@]} )); then sudo pacman -Syu --needed -- "${packages[@]}"; fi
