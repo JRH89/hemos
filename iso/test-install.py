@@ -19,6 +19,7 @@ import time
 PASSWORD = "zany7crazy"
 PASSPHRASE = "lazy9zebra"
 OVMF = "/usr/share/OVMF"
+PROMPT = r"\$(\x1b\[0m)? "
 
 
 class VM:
@@ -122,7 +123,7 @@ def install(work, iso, shots):
                            "-append", f"archisobasedir=hemos archisosearchuuid={uuid} console=tty0 console=ttyS0"])
     try:
         vm.answer("login: ", "hemos", 180)
-        vm.expect(r"\$ ")
+        vm.expect(PROMPT)
         vm.run("until curl -sfI https://archlinux.org >/dev/null; do sleep 2; done", 90)
         vm.run("until ls /run/user/1000/wayland-*.hemos; do sleep 1; done", 60)
         vm.send("sudo hemos-install --profile developer")
@@ -149,17 +150,17 @@ def install(work, iso, shots):
         print(f"\nInstalled in {time.time() - started:.0f} seconds")
         if "didn't finish installing" in output:
             raise SystemExit("The Blood tools did not install.")
-        vm.expect(r"\$ ")
+        vm.expect(PROMPT)
         vm.send("sudo cryptsetup open /dev/vda2 check")
         vm.answer("Enter passphrase", PASSPHRASE)
-        vm.expect(r"\$ ")
+        vm.expect(PROMPT)
         vm.run("sudo mount /dev/mapper/check /mnt && sudo mount /dev/vda1 /mnt/boot && df -h /mnt && cat /mnt/etc/vconsole.conf")
         as_user = "sudo arch-chroot /mnt runuser -l tester -c"
         for tool in "blood bloodbank lancet vein serum ekg aorta coagulate plasma git nvim".split():
             vm.run(f"{as_user} '{tool} --version'")
         vm.run(f"{as_user} 'bloodbank doctor && hemos-dev-setup choices'")
         vm.run("sudo arch-chroot /mnt pacman -Q sof-firmware intel-ucode amd-ucode wireless-regdb vulkan-nouveau intel-media-driver")
-        vm.run("! sudo arch-chroot /mnt pacman -Q docker htop ttf-firacode-nerd")
+        vm.run("test $(sudo arch-chroot /mnt pacman -Qq | grep -cxE 'docker|htop|ttf-firacode-nerd') = 0")
         vm.run("sudo umount -R /mnt && sudo cryptsetup close check && sync")
         vm.screenshot(f"{shots}/1-live.jpg")
     finally:
