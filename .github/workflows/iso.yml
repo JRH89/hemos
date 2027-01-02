@@ -6,6 +6,10 @@ on:
       tag:
         description: "Existing release tag to build from and attach the ISO to. Leave empty to only build and test."
         required: false
+      install_test:
+        description: "Also install the ISO to a virtual disk and boot the result."
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       tag:
@@ -115,6 +119,20 @@ jobs:
           echo "BOOT_SCREENSHOT $(base64 -w0 /tmp/boot-test.jpg)"
           kill "$(cat /tmp/qemu.pid)"
           test -n "$booted"
+
+      - name: Install the ISO to an encrypted virtual disk and boot it
+        if: ${{ inputs.install_test }}
+        timeout-minutes: 40
+        run: |
+          sudo apt-get install -y --no-install-recommends qemu-utils
+          sudo python3 -u iso/test-install.py "$(ls out/hemos-*.iso)" /tmp/install-test
+
+      - name: Print the install test screenshots
+        if: ${{ !cancelled() && inputs.install_test }}
+        run: |
+          for shot in /tmp/install-test/*.jpg; do
+            echo "INSTALL_SCREENSHOT $(basename "$shot") $(base64 -w0 "$shot")"
+          done
 
       - name: Attach the ISO to the release
         if: ${{ inputs.tag != '' }}
