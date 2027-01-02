@@ -351,7 +351,7 @@ Executes a single shell command against `k` as PID 1 (`init`) and returns format
 ### `const VERSION`
 - Source: `types.blood:3` (`pub`)
 ```blood
-pub const VERSION: str = "0.7.3"
+pub const VERSION: str = "0.7.4"
 ```
 
 ### `const PAGE_SIZE`
