@@ -1,0 +1,27 @@
+name: Temporary install diagnosis
+on:
+  push:
+    branches: ["claude/fervent-allen-5dppxq"]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [serial, screen]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: hemos-live-iso-x86_64
+          run-id: 53255342976
+          github-token: ${{ github.token }}
+          path: dl
+      - run: |
+          sudo apt-get update -q; sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-system-modules-opengl qemu-utils ovmf imagemagick >/dev/null
+          sudo chmod 666 /dev/kvm
+          sudo timeout 900 python3 -u iso/tmp-diagnose.py ${{ matrix.mode }} "$(find dl -name 'hemos-*.iso')" /tmp/shots || true
+          for shot in /tmp/shots/*.jpg; do echo "INSTALL_SCREENSHOT $(basename "$shot") $(base64 -w0 "$shot")"; done
